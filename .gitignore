@@ -1,0 +1,51 @@
+# ---------------------------------------------------------------------------
+# Generated runtime artifacts
+# The pipeline (k6, security test, orchestrator) writes run results here.
+# They are evidence for a specific run, not source: never commit them.
+# ---------------------------------------------------------------------------
+results/*.json
+results/*.csv
+results/*.md
+results/*.html
+# ...but keep the directory itself so the repo layout stays intact.
+!results/.gitkeep
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.coverage
+
+# ---------------------------------------------------------------------------
+# Virtual environments
+# ---------------------------------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+.conda/
+
+# ---------------------------------------------------------------------------
+# Local tooling / editor / OS artifacts
+# ---------------------------------------------------------------------------
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+*.bak
+*.swp
+# CI helper file: used to hand a service URL between workflow steps.
+url.txt
+# Locally installed k6/os binaries used for verification, never committed.
+k6-bin/

@@ -1,6 +1,6 @@
 # Phase 2 — Observability
 
-**Status:** ⬜ Not started
+**Status:** ⬜ Ongoing, finalize last (lightweight `log_parser.py` path implemented; Prometheus/Grafana dashboard incomplete — tracked follow-up, does not block the core pipeline)
 
 ## What This Phase Covers
 Giving yourself visibility into what's actually happening inside the cluster *while* later tests run. Without this, Phases 3–5 only produce end-results (pass/fail numbers) with no insight into *why* — no CPU/memory graphs, no request-latency-over-time view, no way to correlate "pod died at 14:32:07" with "latency spiked at 14:32:05."

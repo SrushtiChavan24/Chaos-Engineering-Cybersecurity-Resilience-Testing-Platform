@@ -1,6 +1,6 @@
 # Phase 4 — Infrastructure Chaos (Chaos Mesh)
 
-**Status:** 🔄 In progress (Chaos Mesh install/permissions being resolved)
+**Status:** ✅ Implemented (Chaos Mesh install/permissions verified by the orchestrator and CI)
 
 ## What This Phase Covers
 Deliberately injecting infrastructure failure — starting with pod kills — *while the app is under load from Phase 3* to test the "maintain integrity during stress" pillar. This is where "self-healing" (Phase 1b) gets tested under realistic, adverse conditions instead of in isolation.
@@ -23,7 +23,11 @@ This is the second pillar ("integrity under stress") turned into evidence, and i
 ## Code / Function Reference
 - `chaos/podchaos.yaml` — Chaos Mesh `PodChaos` experiment manifest (target selector, kill mode, schedule/duration)
 - Re-uses `load_test.js` from Phase 3, run concurrently with the chaos experiment
-- Output: k6 summary during the chaos window (`results_phase4.json`) for direct comparison against `results_phase3.json`
+- Output: chaos evidence is recorded in `results/readiness_report.md` by the orchestrator
+  (pod UIDs / Ready counts observed before, during, and after the experiment). There is no
+  separate `results_phase4.json`: this pipeline combines load and chaos inside a single k6
+  run whose summary is `results/results_phase3.json`, so the chaos result lives in the
+  report rather than in a second k6 summary file.
 
 ## How It Fits the Architecture
 Maps to the **Infrastructure chaos (Chaos Mesh)** row, and is explicitly the point where the **Load generation** and **Orchestration** rows are exercised together rather than separately. This combined result is one of the key inputs to the Phase 6 orchestrator's scoring.

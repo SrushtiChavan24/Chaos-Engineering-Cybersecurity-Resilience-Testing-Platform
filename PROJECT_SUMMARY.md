@@ -27,7 +27,7 @@ A **pre-publish resilience and security readiness gate** for web applications. B
     ├── app/
     │   ├── app.py                  # Flask target app: /health, /data, /login
     │   ├── Dockerfile
-    │   └── requirements.txt        # app-only deps (flask, flask-limiter, prometheus-client)
+    │   └── requirements.txt        # app-only deps (flask, prometheus-client)
     │
     ├── k8s/
     │   ├── deployment.yaml          # 3-replica Deployment
@@ -51,8 +51,7 @@ A **pre-publish resilience and security readiness gate** for web applications. B
     │   └── orchestrator.py          # runs load+chaos+security, scores, reports
     │
     ├── results/                     # generated at runtime, not hand-written
-    │   ├── results_phase3.json
-    │   ├── results_phase4.json
+    │   ├── results_phase3.json      # single k6 summary (load + chaos share one run; no results_phase4.json)
     │   ├── security_before.json
     │   ├── security_after.json
     │   └── readiness_report.md
@@ -95,12 +94,12 @@ Most teams only discover how their app handles these *after* launch, when someth
 | 0 | Environment setup | ✅ Done |
 | 1 | Target app on Kubernetes (3 replicas) | ✅ Done |
 | 1b | Self-healing proof | ✅ Done |
-| 2 | Observability | ⬜ Not started |
-| 3 | Load testing (k6) | 🔄 In progress |
-| 4 | Infrastructure chaos (Chaos Mesh) | 🔄 In progress |
-| 5 | Security testing | ⬜ Not started |
-| 6 | Orchestrator | ⬜ Not started |
-| 7 | CI/CD gate | ⬜ Not started (optional) |
+| 2 | Observability | ✅ Lightweight (`log_parser.py`); Prometheus/Grafana dashboard incomplete (tracked follow-up) |
+| 3 | Load testing (k6) | ✅ Done |
+| 4 | Infrastructure chaos (Chaos Mesh) | ✅ Done |
+| 5 | Security testing | ✅ Done |
+| 6 | Orchestrator | ✅ Done |
+| 7 | CI/CD gate | ✅ Done |
 | 8 | Documentation | ⬜ Ongoing |
 
 See the individual `phase-*.md` files for a full breakdown of each phase's tasks, expected outcomes, and contribution to the system.
