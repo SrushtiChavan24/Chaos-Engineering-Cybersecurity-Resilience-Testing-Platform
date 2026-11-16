@@ -19,7 +19,8 @@ spec:
           image: target-app:latest
           imagePullPolicy: Never   # use the image built inside minikube's docker
           ports:
-            - containerPort: 5000
+            - name: metrics
+              containerPort: 5000
           env:
             - name: RATE_LIMIT_ENABLED
               value: "false"        # flip to "true" and re-apply for the "after" test

@@ -18,6 +18,40 @@ Two viable approaches — pick one based on time budget:
 1. Add structured logging to `app.py` (timestamp, endpoint, response time, status code) written to a file or stdout
 2. Write a small script to tail/aggregate these logs during test runs into a simple CSV or plot
 
+### Per-replica Prometheus scraping
+
+The initial Prometheus configuration uses `additionalScrapeConfigs` to scrape the
+`target-app-service` ClusterIP. That Service load-balances each scrape to one replica, so it
+creates only one Prometheus target and does not reliably collect each replica's independent,
+in-memory counters and histograms.
+
+The intended architecture is a `PodMonitor` selecting pods labeled `app: target-app` in the
+`default` namespace. The Deployment's container port is named `metrics`; the PodMonitor uses that
+port to scrape `/metrics` every 30 seconds. Its `release: monitoring` label matches the
+Prometheus Operator selector. The manifest is `observability/podmonitor.yaml`.
+
+### Runtime verification evidence
+
+The per-replica scraping migration has been deployed and verified:
+
+- **Configuration validation:** The PodMonitor selects `app: target-app` pods in `default`, uses
+  the named `metrics` port, and scrapes `/metrics` every 30 seconds. The static Service job is
+  removed from `observability/prometheus-values.yaml`.
+- **Helm deployment:** Release `monitoring` in namespace `monitoring` is `deployed` at revision 6
+  using `kube-prometheus-stack-92.14.1.tgz`.
+- **Runtime verification:** The live Prometheus targets API reported three independent PodMonitor
+  targets, all `up` with no scrape errors:
+  - `http://10.244.0.18:5000/metrics`
+  - `http://10.244.0.19:5000/metrics`
+  - `http://10.244.0.20:5000/metrics`
+  The old static target `target-app-service.default.svc.cluster.local:80` had zero active targets.
+- **Application state:** Deployment `target-app` was ready at 3/3 replicas with
+  `RATE_LIMIT_ENABLED=true`.
+
+These results verify per-pod scraping at the time of testing; they do not establish continuous
+availability or production readiness. Grafana dashboard import and visualization have not been
+verified.
+
 ## What To Expect
 - A dashboard (Option A) or a log/CSV trail (Option B) that shows request volume, latency, and pod health *over time*, not just a final number
 - The ability to visually correlate events across phases — e.g., overlay the Phase 4 pod-kill timestamp on the Phase 3 latency graph
