@@ -342,7 +342,7 @@ The following is component-level evidence only, not a fresh integrated readiness
 | Security baseline | Retained local result records 200 processed attempts, 0 blocked, and 0 network errors |
 | Hardened security test | Retained local result records 4 processed and 196 blocked out of 200, with 0 network errors |
 | Integrated orchestrator | No complete fresh readiness report has been generated |
-| Chaos Mesh | No local runtime verification: the audited cluster lacked the Chaos Mesh pods and `PodChaos` CRD |
+| Chaos Mesh | One controlled pod-level `PodChaos` run verified on 2026-11-21; replacement restored 3/3 Ready and the Service health check returned HTTP 200. No continuous-traffic or precise recovery-time measurement; details in [Phase 4](docs/phase-4-infrastructure-chaos.md#runtime-evidence--2026-11-21) |
 | GitHub Actions | No successful run verified on `baseline-hardening`; the inspected `main` run failed during image build with a BuildKit image-inspection `404` before later steps ran |
 
 Runtime observations are snapshots, not guarantees of continuous availability. Local files
@@ -354,15 +354,17 @@ evidence. The project has no automated `tests/` suite at this time.
 | Status | Components |
 |---|---|
 | **IMPLEMENTED** | Flask app and metrics endpoint; Docker image definition; 3-replica Kubernetes Deployment and Service; PodMonitor and Prometheus values; six-panel Grafana dashboard JSON; k6 and brute-force scripts; Python orchestrator; GitHub Actions workflow |
-| **RUNTIME VERIFIED** | Target application at 3/3 Ready; per-pod Prometheus scraping (three targets up, no scrape errors); k6 baseline run; brute-force before/after checks (hardened result: 4 processed, 196 blocked); Grafana dashboard import and rendering (user-confirmed) |
-| **IMPLEMENTED BUT NOT RUNTIME VERIFIED** | Chaos Mesh `PodChaos` experiment and orchestrator chaos path in the current audited cluster; full integrated orchestrator workflow; CI gate on `baseline-hardening`; dashboard persistence after pod recreation |
-| **REMAINING** | Install/verify local Chaos Mesh runtime in a controlled cluster; harden and test orchestrator evidence handling; fix and successfully run the CI workflow on this branch; generate a fresh end-to-end readiness report; reconcile older phase-document status claims; test dashboard persistence |
+| **RUNTIME VERIFIED** | Target application at 3/3 Ready; per-pod Prometheus scraping (three targets up, no scrape errors); k6 baseline run; brute-force before/after checks (hardened result: 4 processed, 196 blocked); one controlled pod-level Chaos Mesh `PodChaos` run (replacement restored 3/3 Ready; not run under continuous load); Grafana dashboard import and rendering (user-confirmed) |
+| **IMPLEMENTED BUT NOT RUNTIME VERIFIED** | Full integrated orchestrator workflow; CI gate on `baseline-hardening`; dashboard persistence after pod recreation |
+| **REMAINING** | Run a controlled pod-kill together with continuous load and capture traffic and recovery measurements; harden and test orchestrator evidence handling; fix and successfully run the CI workflow on this branch; generate a fresh end-to-end readiness report; test dashboard persistence |
 
 ## Known limitations
 
-- **Chaos Mesh prerequisite is missing locally.** The manifest defines a one-pod
-  `pod-kill` experiment, but the audited cluster had neither the Chaos Mesh pods nor
-  the `podchaos.chaos-mesh.org` CRD. No local chaos runtime success is claimed.
+- **Chaos evidence is limited.** One local `PodChaos` pod-kill run is documented in
+  [Phase 4](docs/phase-4-infrastructure-chaos.md#runtime-evidence--2026-11-21). It did
+  not measure continuous traffic or precise recovery time, and `AllRecovered` was false
+  before cleanup. It does not verify the orchestrator's integrated chaos path or establish
+  zero downtime or node-level high availability.
 - **The orchestrator is not production-hardened.** Its k6 subprocess has no timeout and
   its return code is not used as a gate; fixed result filenames can allow stale evidence
   to be reused; incomplete load summaries may not fail closed; and its chaos recovery
@@ -383,9 +385,9 @@ evidence. The project has no automated `tests/` suite at this time.
 
 ## Roadmap to mid-December 2026
 
-1. **November 16–22:** Restore Chaos Mesh in an approved test environment; validate its
-   permissions and run one controlled pod-kill experiment while recording application
-   traffic, disruption, and recovery evidence.
+1. **November 16–22:** Run a controlled pod-kill with continuous application traffic and
+   record disruption and recovery measurements; the pod-level recovery-only run is
+   documented, but this combined test remains outstanding.
 2. **November 23–29:** Add focused tests and harden orchestrator process timeouts/status,
    result freshness, required metrics, and run-specific evidence handling.
 3. **November 30–December 6:** Make CI inputs reproducible, fix the image-build issue,
