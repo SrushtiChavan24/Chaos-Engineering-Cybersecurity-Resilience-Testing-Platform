@@ -359,8 +359,10 @@ current run or overwrite them without preserving the evidence first.
 
 - No chaos-under-load test has been validated; continuous traffic and exact
   recovery time were not measured in the manual PodChaos experiment.
-- The Grafana dashboard is imported and has displayed metrics, but its p95
-  latency panel has no data and is not verified.
+- The Grafana The previous dashboard version was imported and displayed available metrics.
+- Its p95 latency panel had no data. The redesigned nine-panel dashboard has
+  passed static JSON and layout validation but is awaiting live Grafana import
+  and verification..
 - Minikube NodePort connectivity remains unresolved; use port-forwarding.
 - Three Kubernetes control-plane Prometheus scrape targets were previously
   unavailable; their current state is unknown.
