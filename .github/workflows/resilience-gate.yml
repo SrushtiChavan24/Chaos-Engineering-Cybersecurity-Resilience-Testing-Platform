@@ -74,19 +74,89 @@ jobs:
         id: baseline_gate
         continue-on-error: true
         run: |
-          kubectl port-forward svc/target-app-service 8080:80 &
+          set -euo pipefail
+          report_diagnostics() {
+            kubectl get pods -n default -l app=target-app -o wide || true
+            kubectl get deployment target-app -n default -o yaml || true
+            kubectl get service target-app-service -n default -o yaml || true
+            kubectl get endpoints target-app-service -n default -o yaml || true
+            kubectl get events -n default --sort-by=.lastTimestamp || true
+          }
+          READY=0
+          DEADLINE=$((SECONDS + 120))
+          while (( SECONDS < DEADLINE )); do
+            DEPLOYMENT=$(kubectl get deployment target-app -n default -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null || true)
+            ENDPOINTS=$(kubectl get endpoints target-app-service -n default -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null || true)
+            if [[ "$DEPLOYMENT" == "3/3" && -n "$ENDPOINTS" ]]; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$READY" != "1" ]]; then
+            echo "Target Deployment or Service endpoints did not become ready within 120s."
+            report_diagnostics
+            exit 1
+          fi
+          PORT_FORWARD_LOG=$(mktemp)
+          kubectl port-forward svc/target-app-service 8080:80 >"$PORT_FORWARD_LOG" 2>&1 &
           PORT_FORWARD_PID=$!
-          sleep 5
-          curl -sf http://127.0.0.1:8080/health
+          port_forward_alive() {
+            local state
+            state=$(ps -o stat= -p "$PORT_FORWARD_PID" 2>/dev/null || true)
+            [[ -n "$state" && "$state" != Z* ]]
+          }
+          cleanup() {
+            if port_forward_alive; then
+              kill "$PORT_FORWARD_PID" || true
+            fi
+            wait "$PORT_FORWARD_PID" || true
+            rm -f "$PORT_FORWARD_LOG"
+          }
+          trap cleanup EXIT
+          READY=0
+          DEADLINE=$((SECONDS + 120))
+          while (( SECONDS < DEADLINE )); do
+            if ! port_forward_alive; then
+              echo "kubectl port-forward exited before target health was verified."
+              cat "$PORT_FORWARD_LOG"
+              report_diagnostics
+              exit 1
+            fi
+            if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$READY" != "1" ]]; then
+            echo "Target /health did not return HTTP 200 within 120s."
+            cat "$PORT_FORWARD_LOG"
+            report_diagnostics
+            exit 1
+          fi
           set +e
           python orchestrator/orchestrator.py --base-url http://127.0.0.1:8080 --security-mode before
           STATUS=$?
           set -e
-          kill $PORT_FORWARD_PID || true
+          if ! port_forward_alive; then
+            echo "kubectl port-forward exited during the baseline resilience run."
+            cat "$PORT_FORWARD_LOG"
+            report_diagnostics
+            if [[ "$STATUS" == "0" ]]; then
+              STATUS=1
+            fi
+          else
+            echo "executed=true" >> "$GITHUB_OUTPUT"
+          fi
           exit $STATUS
 
       - name: Assert the gate blocked the unprotected deployment
         run: |
+          if [ "${{ steps.baseline_gate.outputs.executed }}" != "true" ]; then
+            echo "The baseline test did not complete its readiness checks and run."
+            exit 1
+          fi
           if [ "${{ steps.baseline_gate.outcome }}" != "failure" ]; then
             echo "The gate passed while RATE_LIMIT_ENABLED=false — protection was never verified."
             exit 1
@@ -99,19 +169,82 @@ jobs:
         run: |
           kubectl set env deployment/target-app RATE_LIMIT_ENABLED=true
           kubectl rollout status deployment/target-app --timeout=120s
-          kubectl wait --for=condition=Ready pods -l app=target-app --timeout=120s
 
       - name: Run the resilience gate (orchestrator exit code is the gate)
         run: |
-          kubectl port-forward svc/target-app-service 8080:80 &
+          set -euo pipefail
+          report_diagnostics() {
+            kubectl get pods -n default -l app=target-app -o wide || true
+            kubectl get deployment target-app -n default -o yaml || true
+            kubectl get service target-app-service -n default -o yaml || true
+            kubectl get endpoints target-app-service -n default -o yaml || true
+            kubectl get events -n default --sort-by=.lastTimestamp || true
+          }
+          READY=0
+          DEADLINE=$((SECONDS + 120))
+          while (( SECONDS < DEADLINE )); do
+            DEPLOYMENT=$(kubectl get deployment target-app -n default -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null || true)
+            ENDPOINTS=$(kubectl get endpoints target-app-service -n default -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null || true)
+            if [[ "$DEPLOYMENT" == "3/3" && -n "$ENDPOINTS" ]]; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$READY" != "1" ]]; then
+            echo "Target Deployment or Service endpoints did not become ready within 120s."
+            report_diagnostics
+            exit 1
+          fi
+          PORT_FORWARD_LOG=$(mktemp)
+          kubectl port-forward svc/target-app-service 8080:80 >"$PORT_FORWARD_LOG" 2>&1 &
           PORT_FORWARD_PID=$!
-          sleep 5
-          curl -sf http://127.0.0.1:8080/health
+          port_forward_alive() {
+            local state
+            state=$(ps -o stat= -p "$PORT_FORWARD_PID" 2>/dev/null || true)
+            [[ -n "$state" && "$state" != Z* ]]
+          }
+          cleanup() {
+            if port_forward_alive; then
+              kill "$PORT_FORWARD_PID" || true
+            fi
+            wait "$PORT_FORWARD_PID" || true
+            rm -f "$PORT_FORWARD_LOG"
+          }
+          trap cleanup EXIT
+          READY=0
+          DEADLINE=$((SECONDS + 120))
+          while (( SECONDS < DEADLINE )); do
+            if ! port_forward_alive; then
+              echo "kubectl port-forward exited before target health was verified."
+              cat "$PORT_FORWARD_LOG"
+              report_diagnostics
+              exit 1
+            fi
+            if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$READY" != "1" ]]; then
+            echo "Target /health did not return HTTP 200 within 120s."
+            cat "$PORT_FORWARD_LOG"
+            report_diagnostics
+            exit 1
+          fi
           set +e
           python orchestrator/orchestrator.py --base-url http://127.0.0.1:8080 --security-mode after
           STATUS=$?
           set -e
-          kill $PORT_FORWARD_PID || true
+          if ! port_forward_alive; then
+            echo "kubectl port-forward exited during the resilience run."
+            cat "$PORT_FORWARD_LOG"
+            report_diagnostics
+            if [[ "$STATUS" == "0" ]]; then
+              STATUS=1
+            fi
+          fi
           echo "Orchestrator exit code: $STATUS"
           cat results/readiness_report.md || true
           exit $STATUS
