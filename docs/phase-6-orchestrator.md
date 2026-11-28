@@ -46,7 +46,7 @@ Maps to the orchestrator component in the architecture. It coordinates load,
 infrastructure chaos, and security testing; Phase 7 consumes its verdict.
 
 ## Validation evidence and limits
-The orchestrator unit suite had **67 tests pass** in readiness-patch
+The orchestrator unit suite had **67 orchestrator unit tests passed** during readiness-patch validation; these were mocked tests, not live integration tests.
 validation. These are mocked unit tests. The complete configured workflow also
 executed successfully in GitHub Actions run
 [46172125790](https://github.com/SrushtiChavan24/Chaos-Engineering-Cybersecurity-Resilience-Testing-Platform/actions/runs/46172125790),
