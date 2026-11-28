@@ -12,7 +12,7 @@ final report is established by the available documentation.
 Turning the working system and its results into a final report package that can be submitted, presented, and demoed. This is where all the numbers and evidence gathered in Phases 3–7 get assembled into a coherent narrative.
 
 ## What To Do
-1. Draw a **system architecture diagram** showing the full pipeline: target app → Docker → Kubernetes → k6 / Chaos Mesh / security scripts → orchestrator → (optional) CI/CD gate
+1. Draw a **system architecture diagram** showing the full pipeline: target app → Docker → Kubernetes → k6 / Chaos Mesh / security scripts → orchestrator → CI/CD gate
 2. Write up the **three-pillar framework** (stress / integrity / security) in your own words, tied to the specific test evidence for each one
 3. Build **before/after results tables** for each test category:
    - Load: baseline vs. combined-with-chaos numbers only if both measurements exist; no verified chaos-under-load experiment is currently documented
