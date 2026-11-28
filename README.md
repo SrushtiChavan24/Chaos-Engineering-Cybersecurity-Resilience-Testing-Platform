@@ -5,10 +5,13 @@ and security scripts, a Chaos Mesh experiment, monitoring configuration, and a
 Python orchestrator. It is intended for controlled local demonstrations and
 testing; it is **not production-certified**.
 
-The individual components have some runtime evidence, but the complete
-orchestrator workflow has **not** been validated end to end. In particular,
-there has been no chaos-under-load validation. The retained test and experiment
-evidence below should not be read as a production-readiness claim.
+The orchestrator and CI resilience gate have successfully executed in GitHub
+Actions (run [46172125790](https://github.com/SrushtiChavan24/Chaos-Engineering-Cybersecurity-Resilience-Testing-Platform/actions/runs/46172125790),
+branch `main`, commit `42b84e85c0d0832803151c3a1583522bd584aa95`; the latest
+main commit is `42b84e8`. This automated validation does not establish
+continuous availability or validate chaos under continuous load. Historical
+manual results below are identified separately and are not results from that CI
+run.
 
 See [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) for a concise overview and
 [`docs/`](docs/) for phase notes. Some phase notes record plans or older
@@ -45,7 +48,7 @@ flowchart LR
 | `observability/` | Prometheus values, per-pod PodMonitor, Grafana dashboard JSON, and optional health-log CSV utility. |
 | `orchestrator/` | Coordinates load, chaos observation/cleanup, security evidence, threshold scoring, and report creation. |
 | `tests/` | Mocked orchestrator unit tests; they do not call live Kubernetes, k6, or security endpoints. |
-| `.github/workflows/` | CI workflow definition. A successful end-to-end CI run is not verified. |
+| `.github/workflows/` | GitHub Actions resilience gate: builds and deploys the app, installs/verifies Chaos Mesh, asserts the unprotected baseline is rejected, then runs the hardened gate and uploads readiness report/results. |
 | `results/` | Local runtime evidence. JSON, CSV, and report files are ignored by Git; preserve them separately if needed. |
 
 ## Prerequisites and installation
@@ -300,11 +303,19 @@ Configured gate criteria (not a claim that the full gate has passed):
 | Chaos | Pod-level disruption observed, deployment returns to expected ready replicas, measured recovery at most 15 seconds, cleanup confirmed |
 | Security | Valid before/after evidence; baseline is unprotected; hardened run blocks at least one request and processes at most 30; network errors at most 5% |
 
-**The complete orchestrator workflow has not been validated end to end.** The
-manual PodChaos run above was not performed under continuous load, and the
-current NodePort issue and monitoring-target limitations remain. A report from
-individual or historical artifacts is not equivalent to a fresh integrated
-run.
+**Automated CI validation:** GitHub Actions run
+[46172125790](https://github.com/SrushtiChavan24/Chaos-Engineering-Cybersecurity-Resilience-Testing-Platform/actions/runs/46172125790)
+completed successfully on `main` at commit
+`42b84e85c0d0832803151c3a1583522bd584aa95`, in job `resilience-gate`. The
+workflow starts Minikube, builds and deploys the application, installs Chaos
+Mesh and verifies the PodChaos CRD, runs the unprotected baseline and expects
+the gate to reject it, then enables rate limiting, redeploys, runs the
+resilience gate, and uploads readiness report/results. The orchestrator also
+checks Deployment replica readiness, Service endpoints, and HTTP `/health`.
+Post-chaos security tests are conditional on confirmed cleanup and application
+readiness. The successful workflow status is evidence that this automated
+sequence completed; it does not establish zero downtime, chaos under load, or
+the contents of uploaded artifacts.
 
 ## Unit tests
 
@@ -323,8 +334,10 @@ WSL/Linux:
 python3 -m unittest discover -s tests -v
 ```
 
-Recorded validation: **65 tests passed on Windows and WSL**. This verifies the
-mocked unit suite, not a live end-to-end deployment.
+Recorded readiness-patch validation: **67 orchestrator unit tests passed**.
+These are mocked unit tests, distinct from the successful automated CI
+workflow and from the historical manual experiments below; they do not
+independently verify live Kubernetes behavior.
 
 ## Retained historical results
 
@@ -344,7 +357,6 @@ current run or overwrite them without preserving the evidence first.
 
 ## Known limitations and interpretation
 
-- There is no full end-to-end validation of the orchestrator workflow.
 - No chaos-under-load test has been validated; continuous traffic and exact
   recovery time were not measured in the manual PodChaos experiment.
 - The Grafana dashboard is imported and has displayed metrics, but its p95
@@ -354,7 +366,9 @@ current run or overwrite them without preserving the evidence first.
   unavailable; their current state is unknown.
 - Historical load and security files have no common run identifier and are not
   evidence of one integrated gate run.
-- A CI workflow exists, but no successful end-to-end CI result is claimed.
+- The successful CI run is automated validation, not proof of uninterrupted
+  availability, zero downtime, or production readiness. Historical PodChaos
+  evidence shows pod replacement and return to 3/3 Ready only.
 - This is a college-project prototype, not a production-certified resilience
   or security platform. A passing configured gate would not itself constitute
   production certification.
