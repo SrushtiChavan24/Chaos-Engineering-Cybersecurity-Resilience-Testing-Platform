@@ -41,6 +41,8 @@ import math
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -65,6 +67,8 @@ LOAD_TEST_RAMP_INTO_CHAOS = 20   # seconds to let the load test ramp before inje
 POD_POLL_INTERVAL = 1            # seconds between pod-state polls
 CHAOS_DISRUPTION_TIMEOUT = 60    # seconds allowed for an observable pod kill
 CHAOS_RECOVERY_TIMEOUT = 60      # seconds allowed for the replacement pod to come back
+APP_READINESS_TIMEOUT_SECONDS = 60
+APP_READINESS_POLL_INTERVAL_SECONDS = 2
 K6_PROCESS_TIMEOUT_SECONDS = 240  # load script runs 120s; allow bounded shutdown overhead
 K6_TERMINATE_TIMEOUT_SECONDS = 5
 KUBECTL_TIMEOUT_SECONDS = 30
@@ -169,6 +173,82 @@ def cluster_pod_states():
 def ready_pod_count(states):
     """Number of pods in `states` that count towards full strength."""
     return sum(1 for state in states.values() if state["ready"])
+
+
+def collect_app_readiness_diagnostics():
+    """Log the Kubernetes state needed to diagnose failed post-chaos recovery."""
+    commands = (
+        ("get", "pods", "-n", APP_NAMESPACE, "-l", APP_LABEL_SELECTOR, "-o", "wide"),
+        ("get", "deployment", APP_NAME, "-n", APP_NAMESPACE, "-o", "yaml"),
+        ("get", "service", "target-app-service", "-n", APP_NAMESPACE, "-o", "yaml"),
+        ("get", "endpoints", "target-app-service", "-n", APP_NAMESPACE, "-o", "yaml"),
+        ("get", "events", "-n", APP_NAMESPACE, "--sort-by=.lastTimestamp"),
+    )
+    for args in commands:
+        try:
+            result = kubectl(*args)
+            output = (result.stdout or result.stderr or "").strip() or "no output"
+            _safe_log(
+                f"Readiness diagnostic: kubectl {' '.join(args)} "
+                f"(exit {result.returncode})\n{output}"
+            )
+        except Exception as exc:
+            _safe_log(
+                f"Readiness diagnostic failed for kubectl {' '.join(args)}: "
+                f"{type(exc).__name__}: {exc}"
+            )
+
+
+def wait_for_app_readiness(base_url: str, timeout=APP_READINESS_TIMEOUT_SECONDS):
+    """Wait for 3/3 Ready, a ready Service endpoint, and HTTP 200 from /health."""
+    deadline = time.monotonic() + timeout
+    last_problem = "application readiness has not yet been verified"
+    while True:
+        deployment, error = kubectl_json(
+            "get", "deployment", APP_NAME, "-n", APP_NAMESPACE, "-o", "json"
+        )
+        if deployment is None:
+            last_problem = error
+        else:
+            spec = deployment.get("spec") or {}
+            status = deployment.get("status") or {}
+            replicas = spec.get("replicas")
+            ready = status.get("readyReplicas", 0)
+            if replicas != 3 or ready != 3:
+                last_problem = f"Deployment/{APP_NAME} Ready replicas: {ready}/{replicas}"
+            else:
+                endpoints, error = kubectl_json(
+                    "get", "endpoints", "target-app-service",
+                    "-n", APP_NAMESPACE, "-o", "json",
+                )
+                if endpoints is None:
+                    last_problem = error
+                elif not any(
+                    subset.get("addresses")
+                    for subset in (endpoints.get("subsets") or [])
+                ):
+                    last_problem = "Service/target-app-service has no ready endpoints"
+                else:
+                    try:
+                        with urllib.request.urlopen(
+                            f"{base_url.rstrip('/')}/health", timeout=3
+                        ) as response:
+                            if response.status == 200:
+                                return True
+                            last_problem = f"/health returned HTTP {response.status}"
+                    except (OSError, urllib.error.URLError) as exc:
+                        last_problem = f"/health is not ready: {exc}"
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(APP_READINESS_POLL_INTERVAL_SECONDS, remaining))
+
+    _safe_log(
+        f"ERROR: application did not become ready within {timeout}s: {last_problem}"
+    )
+    collect_app_readiness_diagnostics()
+    return False
 
 
 def run_load_test(base_url: str):
@@ -353,6 +433,7 @@ def chaos_failure(reason, detail=None, disruption_observed=False):
         "detail": [line for line in (detail or []) if line],
         "disruption_observed": disruption_observed,
         "pod_recovery_seconds": None,
+        "cleanup_confirmed": None,
     }
     messages = [f"Chaos experiment: FAIL — {reason}"] + [
         f"  {line}" for line in result["detail"]
@@ -419,6 +500,7 @@ def finish_chaos_result(result, chaos_file):
         cleanup_exception = True
 
     finished["detail"] = original_detail
+    finished["cleanup_confirmed"] = cleanup_error is None
     if cleanup_error is not None:
         finished["status"] = "FAIL"
         finished["reason"] = f"{original_reason}; PodChaos cleanup failed"
@@ -451,6 +533,7 @@ def _chaos_finalizer_failure(result, exc):
         "PodChaos cleanup could not be confirmed because finalization raised "
         f"{type(exc).__name__}: {exc}"
     ]
+    failure["cleanup_confirmed"] = False
     failure["_unexpected_exception"] = True
     log_error = _safe_log(
         "PodChaos cleanup: FAIL — finalizer raised "
@@ -1060,6 +1143,21 @@ def main():
         )
     if chaos_result.pop("_unexpected_exception", False):
         chaos_raised = True
+    cleanup_confirmed = chaos_result.get("cleanup_confirmed")
+    if cleanup_confirmed is False:
+        _safe_log(
+            "ERROR: post-chaos security tests will not run because PodChaos "
+            "cleanup could not be confirmed."
+        )
+        post_chaos_ready = False
+    elif cleanup_confirmed is not True:
+        _safe_log(
+            "ERROR: post-chaos security tests will not run because PodChaos "
+            "cleanup status is unknown."
+        )
+        post_chaos_ready = False
+    else:
+        post_chaos_ready = wait_for_app_readiness(args.base_url)
     if chaos_raised and load_proc is not None:
         try:
             reaped, reap_detail = terminate_and_reap_load_test(load_proc)
@@ -1107,13 +1205,27 @@ def main():
             raise
 
     if args.security_mode == "before":
-        security_before = load_or_create_baseline(args.base_url)
+        security_before = load_existing_result(SECURITY_BASELINE_PATH)
+        if post_chaos_ready:
+            security_before = load_or_create_baseline(args.base_url)
+        else:
+            _safe_log(
+                "ERROR: baseline brute-force test skipped because the target "
+                "was not ready after Chaos Mesh cleanup."
+            )
         # A previously recorded "after" measurement says nothing about the app
         # as it is deployed right now, so it is deliberately not reused here.
         security_after = None
     else:
         security_before = load_existing_result(SECURITY_BASELINE_PATH)
-        security_after = run_security_test(args.base_url, "after")
+        if post_chaos_ready:
+            security_after = run_security_test(args.base_url, "after")
+        else:
+            _safe_log(
+                "ERROR: post-hardening brute-force test skipped because the "
+                "target was not ready after Chaos Mesh cleanup."
+            )
+            security_after = None
 
     overall_pass = score_and_report(k6_summary, chaos_result, security_before, security_after)
     return 0 if overall_pass else 1

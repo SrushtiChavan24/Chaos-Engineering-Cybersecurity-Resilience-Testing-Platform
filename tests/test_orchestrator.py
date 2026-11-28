@@ -158,6 +158,7 @@ class TestOrchestratorScoring(unittest.TestCase):
 
         self.assertEqual(cleaned["status"], "PASS")
         self.assertEqual(cleaned["pod_recovery_seconds"], 2.0)
+        self.assertTrue(cleaned["cleanup_confirmed"])
         kubectl.assert_called_once_with(
             "delete", "-f", str(chaos_file), "--ignore-not-found"
         )
@@ -171,6 +172,7 @@ class TestOrchestratorScoring(unittest.TestCase):
 
         self.assertEqual(cleaned["status"], "FAIL")
         self.assertIn("cleanup failed", cleaned["reason"])
+        self.assertFalse(cleaned["cleanup_confirmed"])
 
     def test_failed_chaos_cleanup_preserves_disruption_and_recovery(self):
         result = self.valid_chaos_result()
@@ -442,6 +444,58 @@ class TestOrchestratorScoring(unittest.TestCase):
 
         self.assertIsNone(data)
         self.assertIn("timed out", error)
+
+    def test_post_chaos_readiness_requires_three_replicas_endpoint_and_http_200(self):
+        class HealthResponse:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        with (
+            patch.object(
+                orchestrator,
+                "kubectl_json",
+                side_effect=[
+                    ({"spec": {"replicas": 3}, "status": {"readyReplicas": 3}}, None),
+                    ({"subsets": [{"addresses": [{"ip": "10.0.0.1"}]}]}, None),
+                ],
+            ) as kubectl_json,
+            patch.object(
+                orchestrator.urllib.request, "urlopen", return_value=HealthResponse()
+            ) as urlopen,
+        ):
+            self.assertTrue(orchestrator.wait_for_app_readiness(
+                "http://127.0.0.1:8080", timeout=0
+            ))
+
+        self.assertEqual(kubectl_json.call_count, 2)
+        urlopen.assert_called_once_with(
+            "http://127.0.0.1:8080/health", timeout=3
+        )
+
+    def test_post_chaos_readiness_failure_collects_diagnostics(self):
+        with (
+            patch.object(
+                orchestrator,
+                "kubectl_json",
+                side_effect=[
+                    ({"spec": {"replicas": 3}, "status": {"readyReplicas": 2}}, None),
+                ],
+            ),
+            patch.object(
+                orchestrator, "collect_app_readiness_diagnostics"
+            ) as diagnostics,
+            patch.object(orchestrator, "_safe_log"),
+        ):
+            self.assertFalse(orchestrator.wait_for_app_readiness(
+                "http://127.0.0.1:8080", timeout=0
+            ))
+
+        diagnostics.assert_called_once_with()
 
     def test_cleanup_timeout_fails_without_erasing_recovery_evidence(self):
         result = self.valid_chaos_result()
