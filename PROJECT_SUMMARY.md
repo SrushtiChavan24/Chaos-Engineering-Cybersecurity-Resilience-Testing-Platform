@@ -7,10 +7,12 @@ be exercised with load, a login-rate-limit check, pod-level chaos, and
 monitoring. It provides scripts and a Python orchestrator that scores the
 evidence and can write `results/readiness_report.md`.
 
-The project is **not production-certified**. Individual components have
-recorded evidence, but the complete orchestrated workflow has not been
-validated end to end. In particular, chaos has not been validated under
-continuous load.
+The project is **not production-certified**. The orchestrator and CI resilience
+gate have successfully executed in GitHub Actions
+([run 46172125790](https://github.com/SrushtiChavan24/Chaos-Engineering-Cybersecurity-Resilience-Testing-Platform/actions/runs/46172125790),
+branch `main`, commit `42b84e85c0d0832803151c3a1583522bd584aa95`; latest main
+commit `42b84e8`). This automated validation does not establish uninterrupted
+availability, zero downtime, or chaos-under-load behavior.
 
 ## Architecture
 
@@ -35,7 +37,9 @@ not include a trustworthy collection date or common run identifier.
 
 | Evidence | Result and scope |
 |---|---|
-| Orchestrator unit tests | 65 tests passed on Windows and WSL. These are mocked unit tests, not end-to-end validation. |
+| Orchestrator unit tests | 67 passed in readiness-patch validation. Mocked unit tests; distinct from CI execution and manual experiments. |
+| GitHub Actions resilience gate | Successful `resilience-gate` job in run [46172125790](https://github.com/SrushtiChavan24/Chaos-Engineering-Cybersecurity-Resilience-Testing-Platform/actions/runs/46172125790), branch `main`, commit `42b84e85c0d0832803151c3a1583522bd584aa95`. CI starts Minikube, builds/deploys the app, installs Chaos Mesh and verifies its PodChaos CRD, expects the unprotected baseline to fail the gate, then enables rate limiting, redeploys, runs the hardened gate, and uploads readiness report/results. No artifact contents or additional metrics are inferred here. |
+| Orchestrator readiness checks | Includes Deployment replica readiness, Service endpoints, and HTTP `/health`; post-chaos security tests require confirmed cleanup and application readiness. |
 | Grafana | Dashboard imported and displaying available metrics. The p95 latency panel has no data and is not verified. |
 | Historical k6 file | `results/results_phase3.json`: 8,132 iterations, 89 failed requests (about 1.09%), p95 about 194.62 ms, 100 maximum VUs, about 120.29 seconds. Historical component evidence only. |
 | Historical security baseline | `results/security_before.json`: 200 processed, 0 blocked, 0 network errors. |
@@ -50,22 +54,25 @@ The manual experiment used `target-app-pod-kill`, action `pod-kill`, mode
 remained running. The resource was deleted afterward. `AllRecovered` was false
 in the last resource status before deletion and is not reported as true.
 
-This demonstrates pod-level recovery on a single-node cluster only. Continuous
-traffic was not measured, recovery time was not instrumented precisely, and
-zero downtime or node-level high availability is not established.
+This historical manual experiment demonstrates pod replacement and return to
+3/3 Ready on a single-node cluster only. Continuous traffic was not measured,
+recovery time was not instrumented precisely, and uninterrupted availability,
+zero downtime, or node-level high availability is not established. These
+historical results are not results from the latest CI run.
 
 ## Limitations
 
-- No full end-to-end validation of the entire orchestrator workflow.
-- No chaos-under-load validation.
+- No verified chaos-under-load experiment.
+- No proof of uninterrupted availability or zero downtime.
 - The Grafana p95 latency panel has no data and must not be described as
   verified.
 - Minikube NodePort connectivity remains unresolved; local access uses
   `kubectl port-forward`.
 - Three Kubernetes control-plane Prometheus scrape targets were previously
   unavailable; current status has not been rechecked.
-- Retained load and security results are historical, component-level artifacts,
-  not a fresh integrated readiness result.
-- A CI workflow is present, but no successful end-to-end CI run is claimed.
+- Retained load, security, and PodChaos results are historical manual
+  component-level evidence, not measurements from the latest CI run.
+- Successful CI execution validates the configured workflow, not production
+  readiness or uninterrupted availability.
 - This is a college-project prototype, not a production-certified resilience
   platform or security assessment.
