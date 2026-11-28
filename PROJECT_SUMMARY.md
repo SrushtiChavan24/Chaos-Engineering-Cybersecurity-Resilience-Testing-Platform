@@ -1,129 +1,71 @@
-# Project Summary : Chaos Engineering + Cybersecurity Resilience Testing Platform
+# Project Summary: Chaos Engineering Cybersecurity Resilience Testing Platform
 
-## What This Project Is
-A **pre-publish resilience and security readiness gate** for web applications. Before an app is published/deployed, this system deliberately puts it through three real-world conditions in a controlled, isolated environment with heavy traffic, infrastructure failure, and simulated cyberattack and produces a clear, evidence-backed verdict on whether the app is actually ready for real users.
+## Purpose and scope
 
+This college-project prototype demonstrates how a small Flask application can
+be exercised with load, a login-rate-limit check, pod-level chaos, and
+monitoring. It provides scripts and a Python orchestrator that scores the
+evidence and can write `results/readiness_report.md`.
 
-## System Architecture
-    chaos-resilience-platform/
-    │
-    ├── README.md
-    ├── PROJECT_SUMMARY.md
-    ├── requirements.txt
-    ├── .gitignore
-    │
-    ├── docs/
-    │   ├── phase-0-environment-setup.md
-    │   ├── phase-1-target-app-deployment.md
-    │   ├── phase-1b-self-healing-proof.md
-    │   ├── phase-2-observability.md
-    │   ├── phase-3-load-testing.md
-    │   ├── phase-4-infrastructure-chaos.md
-    │   ├── phase-5-security-testing.md
-    │   ├── phase-6-orchestrator.md
-    │   ├── phase-7-cicd-gate.md
-    │   └── phase-8-documentation.md
-    │
-    ├── app/
-    │   ├── app.py                  # Flask target app: /health, /data, /login
-    │   ├── Dockerfile
-    │   └── requirements.txt        # app-only deps (flask, flask-limiter, prometheus-client)
-    │
-    ├── k8s/
-    │   ├── deployment.yaml          # 3-replica Deployment
-    │   └── service.yaml
-    │
-    ├── chaos/
-    │   └── podchaos.yaml            # Chaos Mesh PodChaos experiment
-    │
-    ├── load-testing/
-    │   └── load_test.js             # k6 script (ramping VU stages)
-    │
-    ├── security/
-    │   └── bruteforce_test.py       # brute-force attack simulation
-    │
-    ├── observability/               # Phase 2 — pick one path
-    │   ├── prometheus-values.yaml   # if using Helm stack
-    │   ├── grafana-dashboard.json
-    │   └── log_parser.py            # if using lightweight logging instead
-    │
-    ├── orchestrator/
-    │   └── orchestrator.py          # runs load+chaos+security, scores, reports
-    │
-    ├── results/                     # generated at runtime, not hand-written
-    │   ├── results_phase3.json
-    │   ├── results_phase4.json
-    │   ├── security_before.json
-    │   ├── security_after.json
-    │   └── readiness_report.md
-    │
-    └── .github/
-        └── workflows/
-            └── resilience-gate.yml  # optional CI/CD gate (Phase 7)
+The project is **not production-certified**. Individual components have
+recorded evidence, but the complete orchestrated workflow has not been
+validated end to end. In particular, chaos has not been validated under
+continuous load.
 
-## The Problem It Solves
-Applications are typically only tested against the "happy path" like normal traffic, cooperative users, no failures. In production, three things inevitably happen:
-1. Traffic behaves unpredictably (spikes, sustained heavy load)
-2. Infrastructure fails (servers crash, dependencies become unavailable)
-3. Attackers probe for weaknesses (brute-force logins, malformed requests)
+## Architecture
 
-Most teams only discover how their app handles these *after* launch, when something breaks in front of real users. This project causes all three conditions *before* launch, safely, and gives a pass/fail verdict backed by real numbers.
+| Component | Implementation |
+|---|---|
+| Target application | Flask routes `/health`, `/data`, `/login`, `/login-attempts`, `/metrics` in `app/app.py` |
+| Container and cluster | `app/Dockerfile`; three-replica Deployment and NodePort Service in `k8s/`; local Kubernetes via Minikube |
+| Load test | `load-testing/load_test.js`, a k6 ramping test against `/data` |
+| Security test | `security/bruteforce_test.py`, 200 login attempts in `before` or `after` mode |
+| Chaos | `chaos/podchaos.yaml`, a one-pod `PodChaos` kill targeting `app=target-app` |
+| Monitoring | Prometheus Operator PodMonitor, Prometheus values, Grafana dashboard JSON, and optional `observability/log_parser.py` |
+| Orchestration | `orchestrator/orchestrator.py` coordinates test evidence, cleanup, scoring, and report generation |
+| Tests | `tests/test_orchestrator.py`; mocked unit tests, no live cluster or security operations |
 
-## The Three Pillars
-| Pillar (your framing) | What it technically means | Proven in |
-|---|---|---|
-| "Handle stress" | Load/traffic resilience to have performance under heavy demand | Phase 3 (k6) |
-| "Maintain integrity during stress" | Data consistency and correctness while stressed, not just staying online | Phase 4 (Chaos Mesh + k6 combined) |
-| "Safe when a threat tries to enter" | Security resilience by detecting/resisting simulated attacks | Phase 5 (brute-force + rate limiting) |
+See [README.md](README.md) for prerequisites, setup, run commands, and
+operational details.
 
-## System Architecture
-| Component | Role | Tool |
-|---|---|---|
-| Target application | The app under test | Flask app (`app.py`) : `/health`, `/data`, `/login` |
-| Containerization | Packages the app portably | Docker |
-| Orchestration | Runs and self-heals the app across replicas | Kubernetes (via Minikube) |
-| Load generation | Simulates real user traffic at scale | k6 |
-| Infrastructure chaos | Kills pods, injects failure | Chaos Mesh |
-| Security/threat simulation | Simulates attacks (brute-force login, etc.) | Custom Python scripts, optionally OWASP ZAP |
-| Observability | Watches what's happening during tests | Prometheus + Grafana (or lightweight logging) |
-| Orchestrator | Runs all tests together, scores results | Python controller script |
-| CI/CD gate (optional) | Blocks publishing if tests fail | GitHub Actions |
+## Recorded evidence
 
-## Roadmap at a Glance
-| Phase | Covers | Status |
-|---|---|---|
-| 0 | Environment setup | ✅ Done |
-| 1 | Target app on Kubernetes (3 replicas) | ✅ Done |
-| 1b | Self-healing proof | ✅ Done |
-| 2 | Observability | ⬜ Not started |
-| 3 | Load testing (k6) | 🔄 In progress |
-| 4 | Infrastructure chaos (Chaos Mesh) | 🔄 In progress |
-| 5 | Security testing | ⬜ Not started |
-| 6 | Orchestrator | ⬜ Not started |
-| 7 | CI/CD gate | ⬜ Not started (optional) |
-| 8 | Documentation | ⬜ Ongoing |
+Evidence must be interpreted by scope and date. The local result JSON files do
+not include a trustworthy collection date or common run identifier.
 
-See the individual `phase-*.md` files for a full breakdown of each phase's tasks, expected outcomes, and contribution to the system.
+| Evidence | Result and scope |
+|---|---|
+| Orchestrator unit tests | 65 tests passed on Windows and WSL. These are mocked unit tests, not end-to-end validation. |
+| Grafana | Dashboard imported and displaying available metrics. The p95 latency panel has no data and is not verified. |
+| Historical k6 file | `results/results_phase3.json`: 8,132 iterations, 89 failed requests (about 1.09%), p95 about 194.62 ms, 100 maximum VUs, about 120.29 seconds. Historical component evidence only. |
+| Historical security baseline | `results/security_before.json`: 200 processed, 0 blocked, 0 network errors. |
+| Historical hardened test | `results/security_after.json`: 4 processed, 196 blocked, 0 network errors out of 200 attempts. |
+| Manual PodChaos experiment, 2026-11-21 | On single-node Minikube, Kubernetes v1.37.0 and Chaos Mesh v2.8.8, the selected pod was replaced; desired and ready replicas returned to 3/3 and the Service health endpoint returned HTTP 200. |
 
-## End Result : What the Finished Project Looks Like
-1. A working, containerized, self-healing web app running on Kubernetes with multiple replicas
-2. A documented breaking point under load (a real number from a real k6 run)
-3. A documented resilience result under *combined* stress (pod kill + load simultaneously)
-4. A documented security before/after (unprotected `/login` broken, then fixed and proven resistant)
-5. A single orchestrator that runs all of the above and outputs one pass/fail readiness report
-6. (Optional) A CI/CD pipeline that automatically blocks a bad deployment and passes a fixed one
-7. A final report package: architecture diagram, three-pillar explanation, before/after tables, screenshots/recordings, and a debugging narrative
-8. A live, demoable system and not just slides
+The manual experiment used `target-app-pod-kill`, action `pod-kill`, mode
+`one`, selector `app=target-app`, namespace `default`. Chaos Mesh reported
+`Selected=True` and `AllInjected=True`. The deleted pod
+`target-app-686966d97-x4xft` (`10.244.0.12`) was replaced by
+`target-app-686966d97-qg9hg` (`10.244.0.18`); the other two original pods
+remained running. The resource was deleted afterward. `AllRecovered` was false
+in the last resource status before deletion and is not reported as true.
 
-## Why This Matters
-This isn't "an app deployed with Kubernetes" but it's a working instance of **Security Chaos Engineering**, a real, still-emerging discipline in industry and academic research (associated with Kelly Shortridge & Aaron Rinehart's foundational work), applied as a concrete, automated pre-publish gate. It demonstrates infrastructure skill (Docker/Kubernetes), testing rigor (load testing), security awareness (attack simulation and mitigation), and most importantly the engineering discipline to *measure and prove* resilience rather than assume it.
+This demonstrates pod-level recovery on a single-node cluster only. Continuous
+traffic was not measured, recovery time was not instrumented precisely, and
+zero downtime or node-level high availability is not established.
 
-## Real Engineering Challenges Already Solved
-- Python venv / `ModuleNotFoundError` from VS Code interpreter mismatch
-- Debian `externally-managed-environment` (PEP 668) restriction
-- `sudo`/`apt` dpkg lock issue
-- Docker `permission denied on docker.sock` (fixed via `docker` group)
-- WSL distro / VS Code remote mismatch (was hitting `docker-desktop` distro instead of real Ubuntu)
-- Deployed a 3-replica Kubernetes app and proved self-healing by manually killing a pod
+## Limitations
 
-These are genuine DevOps troubleshooting wins worth keeping in the final report for real engineering judgment, not tutorial-following.
+- No full end-to-end validation of the entire orchestrator workflow.
+- No chaos-under-load validation.
+- The Grafana p95 latency panel has no data and must not be described as
+  verified.
+- Minikube NodePort connectivity remains unresolved; local access uses
+  `kubectl port-forward`.
+- Three Kubernetes control-plane Prometheus scrape targets were previously
+  unavailable; current status has not been rechecked.
+- Retained load and security results are historical, component-level artifacts,
+  not a fresh integrated readiness result.
+- A CI workflow is present, but no successful end-to-end CI run is claimed.
+- This is a college-project prototype, not a production-certified resilience
+  platform or security assessment.

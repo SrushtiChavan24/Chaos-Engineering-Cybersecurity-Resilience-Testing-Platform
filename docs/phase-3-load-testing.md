@@ -1,6 +1,6 @@
 # Phase 3 — Load Testing (k6)
 
-**Status:** 🔄 In progress (setup done, first real run pending)
+**Status:** ✅ Implemented (setup done; first real run is produced by the orchestrator or the manual command below)
 
 ## What This Phase Covers
 Finding the target application's actual breaking point under realistic and increasing traffic — the "handle stress" pillar. This produces the first hard, real number in the project.
@@ -9,7 +9,17 @@ Finding the target application's actual breaking point under realistic and incre
 1. Write a k6 script (e.g. `load_test.js`) that targets the `/data` endpoint of the deployed app (via the Kubernetes Service, exposed through `kubectl port-forward` or a NodePort/Minikube tunnel)
 2. Define a **ramping load profile** in the script — start low (e.g. 10 virtual users), step up over stages (e.g. 10 → 50 → 100 → 300 → 500), holding each stage for a fixed duration
 3. Configure k6 thresholds (e.g. `http_req_duration: p(95)<2000`) so the script can programmatically flag when performance degrades past an acceptable bound
-4. Run the script: `k6 run load_test.js`
+4. Run the script from the repository root (the working directory does not matter —
+   the summary path is resolved deterministically; see `load-testing/load_test.js`
+   `summaryPath()`):
+   ```bash
+   k6 run --env BASE_URL=http://<service-url> load-testing/load_test.js
+   ```
+   or equivalently from inside `load-testing/`:
+   ```bash
+   cd load-testing
+   k6 run --env BASE_URL=http://<service-url> load_test.js
+   ```
 5. Re-run at least once with a plain baseline (no chaos, no attack) to establish the app's *unstressed* ceiling before Phase 4 combines this with pod kills
 
 ## What To Expect
@@ -22,7 +32,9 @@ This is the first of your three pillars ("handle stress") turned into evidence. 
 
 ## Code / Function Reference
 - `load_test.js` — k6 script: ramping VU stages, thresholds, targets `/data` (and optionally `/health`)
-- Output: raw k6 summary (save with `k6 run --summary-export=results_phase3.json load_test.js`) for later comparison in Phase 8
+- Output: k6 end-of-test summary written by `handleSummary()` to `results/results_phase3.json`
+  (deterministic path via `K6_SUMMARY_PATH` / `import.meta.resolve`; `--summary-export`
+  is not used anywhere in this project) for later comparison in Phase 8
 
 ## How It Fits the Architecture
 Maps to the **Load generation (k6)** row. Its output feeds directly into Phase 4 (as the "load" half of the combined chaos+load experiment) and into Phase 6 (as one of the orchestrator's scored inputs).

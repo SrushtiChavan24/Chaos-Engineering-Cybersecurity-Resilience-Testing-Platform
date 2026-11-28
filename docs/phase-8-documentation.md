@@ -23,7 +23,7 @@ A submittable report/demo package containing: architecture diagram, pillar expla
 This phase doesn't add functionality — it makes everything built in Phases 0–7 legible, presentable, and evaluable. A working system that isn't documented well under-communicates the actual engineering effort involved; this phase closes that gap.
 
 ## Code / Function Reference
-N/A — this phase consumes outputs from all previous phases (`results_phase3.json`, `results_phase4.json`, before/after security results, `readiness_report.md`, and any Grafana/logging artifacts from Phase 2) rather than producing new code.
+N/A — this phase consumes outputs from all previous phases (`results/results_phase3.json` (no separate `results_phase4.json` — chaos evidence lives in the readiness report), before/after security results, `readiness_report.md`, and any Grafana/logging artifacts from Phase 2) rather than producing new code.
 
 ## How It Fits the Architecture
 Not a component in the architecture table itself — it is the write-up *of* that architecture and everything it produced.

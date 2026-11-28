@@ -1,28 +1,374 @@
 {
+  "id": null,
+  "uid": "target-app-resilience",
   "title": "Target App Resilience Dashboard",
+  "tags": [
+    "resilience",
+    "target-app"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 42,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
   "panels": [
     {
-      "title": "Request Rate by Endpoint",
-      "type": "graph",
+      "id": 1,
+      "title": "Request Rate by Route and Status",
+      "description": "Per-replica request rate grouped by application route and HTTP status. The scrape endpoint label is exported_endpoint because the scrape target also supplies an endpoint label.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
-        { "expr": "rate(app_requests_total[1m])", "legendFormat": "{{endpoint}} - {{status}}" }
+        {
+          "refId": "A",
+          "expr": "sum by (exported_endpoint, status) (rate(app_requests_total{job=\"default/target-app\"}[5m]))",
+          "legendFormat": "{{exported_endpoint}} · {{status}}",
+          "range": true
+        }
       ]
     },
     {
-      "title": "Request Latency (p95)",
-      "type": "graph",
+      "id": 2,
+      "title": "Pooled p95 Request Latency",
+      "description": "Pooled p95 latency estimate in seconds, grouped by application route across replicas. Current application instrumentation records histogram observations for /data only; other routes are not represented. This small demonstration sample is not a statistically reliable benchmark.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 3,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
       "targets": [
-        { "expr": "histogram_quantile(0.95, rate(app_request_latency_seconds_bucket[1m]))", "legendFormat": "{{endpoint}}" }
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le, exported_endpoint) (rate(app_request_latency_seconds_bucket{job=\"default/target-app\"}[5m])))",
+          "legendFormat": "{{exported_endpoint}}",
+          "range": true
+        }
       ]
     },
     {
-      "title": "Pod Count",
+      "id": 3,
+      "title": "Ready Target App Pods",
+      "description": "Number of target-app pods currently reported Ready in the default namespace. Three replicas are expected.",
       "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: pods",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 3
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center"
+      },
       "targets": [
-        { "expr": "count(kube_pod_info{pod=~\"target-app.*\"})" }
+        {
+          "refId": "A",
+          "expr": "sum(kube_pod_status_ready{namespace=\"default\",pod=~\"target-app-.*\",condition=\"true\"})",
+          "legendFormat": "Ready pods",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Available Deployment Replicas",
+      "description": "Available replicas reported for the target-app Deployment in the default namespace. Three replicas are expected.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: replicas",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 3
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "kube_deployment_status_replicas_available{namespace=\"default\",deployment=\"target-app\"}",
+          "legendFormat": "Available replicas",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "HTTP 5xx Response Rate",
+      "description": "Rate of observed HTTP 5xx responses across target-app replicas. The query's or vector(0) displays zero when there are no matching 5xx series. This does not prove that scraping or monitoring is healthy.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 3,
+          "noValue": "No data (check Prometheus targets)",
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(app_requests_total{job=\"default/target-app\",status=~\"5..\"}[5m])) or vector(0)",
+          "legendFormat": "5xx requests/sec",
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Container Restarts by Pod",
+      "description": "Cumulative target-app container restart counts by pod in the default namespace. A value of zero means no restarts are currently recorded.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 13
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: restarts",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          },
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "fillOpacity": 8,
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (pod) (kube_pod_container_status_restarts_total{namespace=\"default\",pod=~\"target-app-.*\"})",
+          "legendFormat": "{{pod}}",
+          "range": true
+        }
       ]
     }
   ],
-  "schemaVersion": 30,
-  "version": 1
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": []
+  },
+  "links": []
 }

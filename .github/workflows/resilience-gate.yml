@@ -5,76 +5,121 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   resilience-gate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install Python dependencies
+      - name: Install host tooling dependencies
+        # Root requirements.txt only: the orchestrator is standard library, the
+        # security test needs requests. The Flask app's own dependencies are
+        # installed inside the image by app/Dockerfile.
         run: pip install -r requirements.txt
+
+      - name: Run orchestrator unit tests
+        run: python -m unittest discover -s tests -v
 
       - name: Install k6
         run: |
-          sudo gpg -k
-          sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D69
+          curl -fsSL https://dl.k6.io/key.gpg | sudo gpg --dearmor -o /usr/share/keyrings/k6-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
           sudo apt-get update
-          sudo apt-get install k6
+          sudo apt-get install -y k6
+          k6 version
 
       - name: Start Minikube
         uses: medyagh/setup-minikube@latest
         with:
           driver: docker
 
-      - name: Build target app image inside Minikube
-        run: |
-          eval $(minikube docker-env)
-          docker build -t target-app:latest ./app
+      - name: Build the target app image
+        run: docker build -t target-app:latest ./app
 
-      - name: Deploy app to cluster
+      - name: Make the image available to Minikube
+        # `minikube image load` is runtime-agnostic: unlike `minikube docker-env`
+        # it does not depend on the node's container runtime, and it matches
+        # `imagePullPolicy: Never` plus `image: target-app:latest` in
+        # k8s/deployment.yaml. This is the only documented image strategy.
+        run: minikube image load target-app:latest
+
+      - name: Deploy the application
         run: |
           kubectl apply -f k8s/deployment.yaml
           kubectl apply -f k8s/service.yaml
-          kubectl rollout status deployment/target-app --timeout=90s
+          kubectl rollout status deployment/target-app --timeout=120s
+          kubectl wait --for=condition=Ready pods -l app=target-app --timeout=120s
 
-      - name: Install Chaos Mesh
+      - name: Install Chaos Mesh and verify the PodChaos CRD
         run: |
           curl -sSL https://mirrors.chaos-mesh.org/v2.6.2/install.sh | bash
-          kubectl wait --for=condition=Ready pods --all -n chaos-mesh --timeout=120s
+          kubectl wait --for=condition=Ready pods --all -n chaos-mesh --timeout=180s
+          kubectl get crd podchaos.chaos-mesh.org
 
-      - name: Get service URL
-        id: service_url
+      # The suite is run twice on purpose:
+      #   1. as deployed (RATE_LIMIT_ENABLED=false) it MUST fail the gate — that
+      #      is the gate refusing to publish an unprotected app;
+      #   2. after hardening it MUST pass.
+      # `kubectl port-forward` is started inside the same step that uses it,
+      # because a background tunnel does not survive across steps.
+      - name: "Baseline gate (RATE_LIMIT_ENABLED=false — expected to FAIL)"
+        id: baseline_gate
+        continue-on-error: true
         run: |
-          minikube service target-app-service --url > url.txt &
+          kubectl port-forward svc/target-app-service 8080:80 &
+          PORT_FORWARD_PID=$!
           sleep 5
-          echo "url=$(cat url.txt)" >> "$GITHUB_OUTPUT"
+          curl -sf http://127.0.0.1:8080/health
+          set +e
+          python orchestrator/orchestrator.py --base-url http://127.0.0.1:8080 --security-mode before
+          STATUS=$?
+          set -e
+          kill $PORT_FORWARD_PID || true
+          exit $STATUS
 
-      - name: Run orchestrator (resilience gate)
+      - name: Assert the gate blocked the unprotected deployment
         run: |
-          cd orchestrator
-          python orchestrator.py --base-url "${{ steps.service_url.outputs.url }}"
-
-      - name: Check readiness verdict
-        run: |
-          if grep -q "NOT READY" results/readiness_report.md; then
-            echo "Resilience gate FAILED — see results/readiness_report.md"
-            cat results/readiness_report.md
+          if [ "${{ steps.baseline_gate.outcome }}" != "failure" ]; then
+            echo "The gate passed while RATE_LIMIT_ENABLED=false — protection was never verified."
             exit 1
-          else
-            echo "Resilience gate PASSED"
-            cat results/readiness_report.md
           fi
+          echo "Gate correctly failed before hardening."
 
-      - name: Upload readiness report
+      - name: Enable rate limiting and redeploy (hardening)
+        # RATE_LIMIT_ENABLED is the app's existing in-memory, per-pod limiter
+        # (5 attempts / 60s per pod). No new library is introduced.
+        run: |
+          kubectl set env deployment/target-app RATE_LIMIT_ENABLED=true
+          kubectl rollout status deployment/target-app --timeout=120s
+          kubectl wait --for=condition=Ready pods -l app=target-app --timeout=120s
+
+      - name: Run the resilience gate (orchestrator exit code is the gate)
+        run: |
+          kubectl port-forward svc/target-app-service 8080:80 &
+          PORT_FORWARD_PID=$!
+          sleep 5
+          curl -sf http://127.0.0.1:8080/health
+          set +e
+          python orchestrator/orchestrator.py --base-url http://127.0.0.1:8080 --security-mode after
+          STATUS=$?
+          set -e
+          kill $PORT_FORWARD_PID || true
+          echo "Orchestrator exit code: $STATUS"
+          cat results/readiness_report.md || true
+          exit $STATUS
+
+      - name: Upload readiness report and results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: readiness-report
           path: results/
+          if-no-files-found: warn

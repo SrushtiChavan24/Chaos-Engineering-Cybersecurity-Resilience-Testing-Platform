@@ -1,16 +1,22 @@
 # Phase 7 — CI/CD Gate (Optional)
 
-**Status:** ⬜ Not started (optional)
+**Status:** ✅ Implemented (CI runs the gate twice — unprotected must FAIL, hardened must PASS — on the orchestrator exit code)
 
 ## What This Phase Covers
 Automating the Phase 6 orchestrator inside a CI/CD pipeline (GitHub Actions), so a bad deployment is blocked automatically rather than relying on someone manually running the test suite. This turns the project from "a tool you run by hand" into "a gate that enforces the standard automatically."
 
 ## What To Do
-1. Write a GitHub Actions workflow (`.github/workflows/resilience-gate.yml`) that, on a trigger (e.g. push to a branch, or a manual `workflow_dispatch`):
-   - Spins up (or connects to) a test environment with Minikube/Kubernetes available
-   - Deploys the target app
-   - Runs `orchestrator.py` from Phase 6
-   - Fails the workflow (non-zero exit code) if the orchestrator's overall verdict is FAIL
+1. `.github/workflows/resilience-gate.yml`, on push/PR to `main` (or manual `workflow_dispatch`):
+   - Spins up Minikube, installs host tooling from root `requirements.txt`, installs k6
+   - Builds `target-app:latest` from `./app` and makes it available via the single documented,
+     runtime-agnostic strategy `minikube image load target-app:latest`
+   - Deploys the target app, waits deterministically for rollout + Ready pods, installs/verifies
+     Chaos Mesh and the `podchaos.chaos-mesh.org` CRD
+   - Runs `orchestrator/orchestrator.py` first with `--security-mode before` (must FAIL while
+     `RATE_LIMIT_ENABLED=false`), then sets `RATE_LIMIT_ENABLED=true`, redeploys, and re-runs with
+     `--security-mode after`
+   - Fails the workflow when the orchestrator's exit code is non-zero (exit 0 = pass); results are
+     uploaded even when the gate fails
 2. Demonstrate the gate actually blocking a bad deployment: temporarily remove the Phase 5 rate limiting, push, and show the pipeline fail on the security check
 3. Re-add the fix, push again, and show the pipeline pass — a live, convincing "before/after" for the whole system, not just one component
 

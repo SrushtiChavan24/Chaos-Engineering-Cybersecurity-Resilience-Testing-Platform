@@ -19,6 +19,8 @@ grafana:
 
 prometheus:
   prometheusSpec:
+    # Per-replica app scraping is handled by observability/podmonitor.yaml.
+    additionalScrapeConfigs: []
     resources:
       requests:
         cpu: 200m
@@ -26,8 +28,3 @@ prometheus:
       limits:
         cpu: 500m
         memory: 1Gi
-    # Scrape the target app's /metrics endpoint
-    additionalScrapeConfigs:
-      - job_name: 'target-app'
-        static_configs:
-          - targets: ['target-app-service.default.svc.cluster.local:80']
