@@ -1,31 +1,44 @@
-# Phase 7 — CI/CD Gate (Optional)
+# Phase 7 — CI/CD Resilience Gate
 
-**Status:** ✅ Implemented (CI runs the gate twice — unprotected must FAIL, hardened must PASS — on the orchestrator exit code)
+**Status:** ✅ Implemented and successfully executed
+
+Latest verified run: [46172125790](https://github.com/SrushtiChavan24/Chaos-Engineering-Cybersecurity-Resilience-Testing-Platform/actions/runs/46172125790),
+branch `main`, commit `42b84e85c0d0832803151c3a1583522bd584aa95`, conclusion
+`success`, job `resilience-gate`. Latest main commit: `42b84e8`.
 
 ## What This Phase Covers
 Automating the Phase 6 orchestrator inside a CI/CD pipeline (GitHub Actions), so a bad deployment is blocked automatically rather than relying on someone manually running the test suite. This turns the project from "a tool you run by hand" into "a gate that enforces the standard automatically."
 
-## What To Do
-1. `.github/workflows/resilience-gate.yml`, on push/PR to `main` (or manual `workflow_dispatch`):
-   - Spins up Minikube, installs host tooling from root `requirements.txt`, installs k6
-   - Builds `target-app:latest` from `./app` and makes it available via the single documented,
-     runtime-agnostic strategy `minikube image load target-app:latest`
-   - Deploys the target app, waits deterministically for rollout + Ready pods, installs/verifies
-     Chaos Mesh and the `podchaos.chaos-mesh.org` CRD
-   - Runs `orchestrator/orchestrator.py` first with `--security-mode before` (must FAIL while
-     `RATE_LIMIT_ENABLED=false`), then sets `RATE_LIMIT_ENABLED=true`, redeploys, and re-runs with
-     `--security-mode after`
-   - Fails the workflow when the orchestrator's exit code is non-zero (exit 0 = pass); results are
-     uploaded even when the gate fails
-2. Demonstrate the gate actually blocking a bad deployment: temporarily remove the Phase 5 rate limiting, push, and show the pipeline fail on the security check
-3. Re-add the fix, push again, and show the pipeline pass — a live, convincing "before/after" for the whole system, not just one component
+## Implemented workflow
+`.github/workflows/resilience-gate.yml` runs on pushes and pull requests to
+`main`, and supports manual dispatch. The job starts Minikube, installs host
+dependencies and k6, builds the target application image, deploys it to
+Kubernetes, installs Chaos Mesh, and verifies the `podchaos.chaos-mesh.org`
+CRD.
+
+The job checks Deployment replicas, Service endpoints, and HTTP `/health`
+before invoking the orchestrator. It first runs the unprotected baseline and
+asserts that the gate rejects it. It then enables rate limiting, waits for
+redeployment, runs the hardened resilience gate, and uploads readiness
+report/results. The orchestrator's exit status determines whether the hardened
+gate passes.
+
+The referenced run completed successfully. This confirms successful execution
+of the workflow, including its expected baseline rejection and hardened gate
+step; it does not establish uninterrupted availability, zero downtime, or
+production readiness. No report contents, metrics, or artifact findings are
+asserted here.
 
 ## What To Expect
-- A GitHub Actions run that shows red (failed) when the app doesn't meet the readiness bar, and green (passed) once it does
-- This is the most "production-realistic" artifact in the project — it's the same pattern real DevSecOps teams use for deployment gates
+- The baseline is expected to fail at the gate and is asserted as such within
+  the successful workflow; the final protected gate is expected to pass.
+- This is automated CI validation, distinct from mocked unit tests and from
+  historical manually performed load, security, and PodChaos experiments.
 
 ## Contribution to the Overall System
-This phase is optional but is the strongest possible capstone: it proves the orchestrator isn't just a local demo script, it's usable as a real automated gate in a real deployment pipeline. It's also the easiest phase to skip under time pressure without weakening the core three pillars, since Phases 3–6 already constitute a complete, demonstrable system on their own.
+This phase automates execution of the orchestrator and its configured readiness
+criteria in GitHub Actions. A successful run is evidence of workflow
+execution, not a production-readiness certification.
 
 ## Code / Function Reference
 - `.github/workflows/resilience-gate.yml` — CI pipeline definition
@@ -33,4 +46,5 @@ This phase is optional but is the strongest possible capstone: it proves the orc
 - Exit code of `orchestrator.py` (0 = pass, non-zero = fail) is what GitHub Actions uses to mark the job pass/fail
 
 ## How It Fits the Architecture
-Maps to the **CI/CD gate (optional/future)** row. It consumes the Phase 6 orchestrator's verdict directly — no new testing logic is introduced here, only automation around when and how the existing suite runs.
+Maps to the CI/CD gate component. It consumes the Phase 6 orchestrator's
+verdict; it adds automation around execution rather than separate test logic.
