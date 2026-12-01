@@ -75,6 +75,7 @@ KUBECTL_TIMEOUT_SECONDS = 30
 KUBECTL_TIMEOUT_RETURN_CODE = 124
 KUBECTL_LAUNCH_ERROR_RETURN_CODE = 127
 SECURITY_TEST_TIMEOUT_SECONDS = 660  # 200 attempts at 3s each plus orchestration overhead
+SECURITY_TEST_ATTEMPTS = 200
 
 # ---- Thresholds — edit these to define what "ready to publish" means ----
 THRESHOLDS = {
@@ -660,6 +661,7 @@ def _observe_applied_chaos(before_states, expected_replicas, evidence):
         "status": "PASS",
         "reason": f"pod disruption observed and recovered in {recovery_seconds}s",
         "detail": [disruption_evidence],
+        "experiment_applied": True,
         "disruption_observed": True,
         "pod_recovery_seconds": recovery_seconds,
     }
@@ -867,7 +869,7 @@ def run_security_test(base_url: str, mode: str):
         proc = run([
             sys.executable, str(script),
             "--url", base_url,
-            "--attempts", "200",
+            "--attempts", str(SECURITY_TEST_ATTEMPTS),
             "--mode", mode,
             "--output", str(output_path),
         ], timeout=SECURITY_TEST_TIMEOUT_SECONDS)
@@ -1003,6 +1005,22 @@ def score_and_report(k6_summary, chaos_result, security_before, security_after):
     # --- Chaos / integrity scoring ---
     lines.append("## Infrastructure Chaos / Integrity\n")
     recovery = chaos_result.get("pod_recovery_seconds")
+    lines.append(
+        f"- PodChaos experiment applied: "
+        f"{'PASS' if chaos_result.get('experiment_applied') is True else 'FAIL'}"
+    )
+    lines.append(
+        f"- Pod disruption observed: "
+        f"{'PASS' if chaos_result.get('disruption_observed') is True else 'FAIL'}"
+    )
+    lines.append(
+        f"- PodChaos cleanup confirmed: "
+        f"{'PASS' if chaos_result.get('cleanup_confirmed') is True else 'FAIL'}"
+    )
+    lines.append(
+        f"- Deployment recovery measured: "
+        f"{'PASS' if _valid_recovery_seconds(recovery) else 'FAIL'}"
+    )
     if (
         chaos_result.get("status") == "PASS"
         and _valid_recovery_seconds(recovery)
@@ -1063,6 +1081,10 @@ def score_and_report(k6_summary, chaos_result, security_before, security_after):
         else:
             verdicts.append(True)
             lines.append("- Baseline measures an unprotected endpoint — PASS")
+            lines.append(
+                "- Expected baseline security gap observed: RATE_LIMIT_ENABLED=false "
+                "and 0 HTTP 429 responses."
+            )
 
     # "After" run: mandatory, correctly labeled evidence that protection is active.
     after_error = security_result_error(security_after, "after")

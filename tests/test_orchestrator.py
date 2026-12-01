@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from orchestrator import orchestrator
+from orchestrator import ci_validation, orchestrator
 
 
 class TestOrchestratorScoring(unittest.TestCase):
@@ -52,8 +52,10 @@ class TestOrchestratorScoring(unittest.TestCase):
             "status": "PASS",
             "reason": "Pod recovered",
             "detail": ["Replacement pod became ready"],
+            "experiment_applied": True,
             "disruption_observed": True,
             "pod_recovery_seconds": 2.0,
+            "cleanup_confirmed": True,
         }
 
     def score(self, k6_summary):
@@ -1588,6 +1590,160 @@ class TestOrchestratorScoring(unittest.TestCase):
         }
 
         self.assertFalse(self.score(summary))
+
+
+class TestCiPhaseValidation(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.results_dir = Path(self.temp_dir.name)
+        patcher = patch.object(ci_validation, "RESULTS_DIR", self.results_dir)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(self.temp_dir.cleanup)
+
+    def write_common_evidence(self):
+        (self.results_dir / "security_before.json").write_text(json.dumps({
+            "mode": "before",
+            "total_attempts": 200,
+            "processed_by_server": 200,
+            "blocked": 0,
+            "network_errors": 0,
+        }))
+        (self.results_dir / "results_phase3_ci.json").write_text(json.dumps({
+            "metrics": {
+                "http_req_failed": {"value": 0.01},
+                "http_req_duration": {"p(95)": 200.0},
+            }
+        }))
+
+    def valid_report(self, phase):
+        lines = [
+            "# Readiness Report",
+            "**Overall verdict: NOT READY**" if phase == "before"
+            else "**Overall verdict: READY TO PUBLISH**",
+            "- HTTP failure rate: 1.00% — PASS",
+            "- p95 latency: 200.0ms — PASS",
+            "## Infrastructure Chaos / Integrity",
+            "- PodChaos experiment applied: PASS",
+            "- Pod disruption observed: PASS",
+            "- PodChaos cleanup confirmed: PASS",
+            "- Deployment recovery measured: PASS",
+            "- Pod recovery time: 2.0s — PASS",
+            "## Security / Threat Resilience",
+            "- Baseline measures an unprotected endpoint — PASS",
+            ci_validation.BASELINE_GAP_EVIDENCE,
+        ]
+        if phase == "before":
+            lines.append(ci_validation.BASELINE_EXPECTED_FAILURE)
+        else:
+            lines.extend([
+                "- Hardened (mode=after): 4 of 200 attempts processed",
+                "- Attempts processed before blocking: 4 — PASS",
+            ])
+        return "\n".join(lines)
+
+    def test_baseline_accepts_only_expected_security_gate_failure(self):
+        self.write_common_evidence()
+        (self.results_dir / "readiness_report.md").write_text(
+            self.valid_report("before")
+        )
+
+        self.assertEqual(ci_validation.validate_phase("before"), [])
+
+    def test_baseline_accepts_orchestrator_report_for_unprotected_state(self):
+        self.write_common_evidence()
+        baseline = json.loads(
+            (self.results_dir / "security_before.json").read_text()
+        )
+        chaos = {
+            "status": "PASS",
+            "reason": "Pod recovered",
+            "detail": ["Replacement pod became ready"],
+            "experiment_applied": True,
+            "disruption_observed": True,
+            "pod_recovery_seconds": 2.0,
+            "cleanup_confirmed": True,
+        }
+        with patch.object(orchestrator, "RESULTS_DIR", self.results_dir):
+            passed = orchestrator.score_and_report(
+                json.loads((self.results_dir / "results_phase3_ci.json").read_text()),
+                chaos,
+                baseline,
+                None,
+            )
+
+        self.assertFalse(passed)
+        self.assertEqual(ci_validation.validate_phase("before"), [])
+
+    def test_baseline_rejects_load_chaos_or_connectivity_failure(self):
+        self.write_common_evidence()
+        (self.results_dir / "results_phase3_ci.json").write_text(json.dumps({
+            "metrics": {
+                "http_req_failed": {"value": 0.2},
+                "http_req_duration": {"p(95)": 200.0},
+            }
+        }))
+        report = self.valid_report("before").replace(
+            "- Pod recovery time: 2.0s — PASS",
+            "- Pod recovery time: 2.0s — FAIL",
+        )
+        report = report.replace(
+            "- HTTP failure rate: 1.00% — PASS",
+            "- HTTP failure rate: 20.00% — FAIL",
+        )
+        (self.results_dir / "readiness_report.md").write_text(report)
+
+        errors = ci_validation.validate_phase("before")
+
+        self.assertTrue(any("k6 HTTP failure rate" in error for error in errors))
+        self.assertTrue(any("Pod recovery time" in error for error in errors))
+        self.assertTrue(any("only the expected" in error for error in errors))
+
+    def test_hardened_validation_requires_both_phase_results(self):
+        self.write_common_evidence()
+        hardened = {
+            "mode": "after",
+            "total_attempts": 200,
+            "processed_by_server": 4,
+            "blocked": 196,
+            "network_errors": 0,
+        }
+        (self.results_dir / "security_after.json").write_text(json.dumps(hardened))
+        (self.results_dir / "results_phase3_hardened.json").write_text(json.dumps({
+            "metrics": {
+                "http_req_failed": {"value": 0.01},
+                "http_req_duration": {"p(95)": 200.0},
+            }
+        }))
+        (self.results_dir / "readiness_report_before.md").write_text(
+            self.valid_report("before")
+        )
+        baseline = json.loads(
+            (self.results_dir / "security_before.json").read_text()
+        )
+        chaos = {
+            "status": "PASS",
+            "reason": "Pod recovered",
+            "detail": ["Replacement pod became ready"],
+            "experiment_applied": True,
+            "disruption_observed": True,
+            "pod_recovery_seconds": 2.0,
+            "cleanup_confirmed": True,
+        }
+        with patch.object(orchestrator, "RESULTS_DIR", self.results_dir):
+            passed = orchestrator.score_and_report(
+                json.loads((self.results_dir / "results_phase3_ci.json").read_text()),
+                chaos,
+                baseline,
+                hardened,
+            )
+
+        self.assertTrue(passed)
+        self.assertEqual(ci_validation.validate_phase("after"), [])
+
+        (self.results_dir / "security_before.json").unlink()
+        errors = ci_validation.validate_phase("after")
+        self.assertTrue(any("security_before.json" in error for error in errors))
 
 
 if __name__ == "__main__":

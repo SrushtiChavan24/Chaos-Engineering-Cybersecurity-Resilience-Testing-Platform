@@ -12,12 +12,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+
+      - name: Clear stale resilience evidence
+        run: |
+          rm -f results/security_before.json results/security_after.json \
+            results/readiness_report.md results/readiness_report_before.md
+          find results -maxdepth 1 -type f \( \
+            -name 'security_before_*.json' -o \
+            -name 'security_after_*.json' -o \
+            -name 'results_phase3*.json' \
+          \) -delete
 
       - name: Install host tooling dependencies
         # Root requirements.txt only: the orchestrator is standard library, the
@@ -28,16 +38,8 @@ jobs:
       - name: Run orchestrator unit tests
         run: python -m unittest discover -s tests -v
 
-      - name: Install k6
-        run: |
-          curl -fsSL https://dl.k6.io/key.gpg | sudo gpg --dearmor -o /usr/share/keyrings/k6-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" | sudo tee /etc/apt/sources.list.d/k6.list
-          sudo apt-get update
-          sudo apt-get install -y k6
-          k6 version
-
       - name: Start Minikube
-        uses: medyagh/setup-minikube@latest
+        uses: medyagh/setup-minikube@v0.0.21
         with:
           driver: docker
 
@@ -64,104 +66,97 @@ jobs:
           kubectl wait --for=condition=Ready pods --all -n chaos-mesh --timeout=180s
           kubectl get crd podchaos.chaos-mesh.org
 
-      # The suite is run twice on purpose:
-      #   1. as deployed (RATE_LIMIT_ENABLED=false) it MUST fail the gate — that
-      #      is the gate refusing to publish an unprotected app;
-      #   2. after hardening it MUST pass.
-      # `kubectl port-forward` is started inside the same step that uses it,
-      # because a background tunnel does not survive across steps.
+      - name: Build and load the in-cluster runner image
+        run: |
+          KUBECTL_VERSION=$(kubectl version -o json | python -c "import json,sys; print(json.load(sys.stdin)['serverVersion']['gitVersion'])")
+          docker build \
+            --build-arg KUBECTL_VERSION="$KUBECTL_VERSION" \
+            -t resilience-runner:ci \
+            -f orchestrator/Dockerfile .
+          minikube image load resilience-runner:ci
+
+      - name: Apply runner resources and verify permissions
+        run: |
+          kubectl apply -f k8s/runner.yaml
+          kubectl wait --for=condition=Ready pod/resilience-runner --timeout=120s
+          check_permission() {
+            kubectl exec pod/resilience-runner -- kubectl auth can-i "$@"
+          }
+          check_permission get pods -n default
+          check_permission list pods -n default
+          check_permission get deployments.apps/target-app -n default
+          check_permission get services/target-app-service -n default
+          check_permission get endpoints/target-app-service -n default
+          check_permission get events -n default
+          check_permission list events -n default
+          check_permission get podchaos.chaos-mesh.org/target-app-pod-kill -n default
+          check_permission list podchaos.chaos-mesh.org -n default
+          check_permission create podchaos.chaos-mesh.org -n default
+          check_permission patch podchaos.chaos-mesh.org/target-app-pod-kill -n default
+          check_permission delete podchaos.chaos-mesh.org/target-app-pod-kill -n default
+          check_permission get customresourcedefinitions.apiextensions.k8s.io/podchaos.chaos-mesh.org
+          if check_permission get secrets -n default; then
+            echo "Runner unexpectedly has access to Secrets."
+            exit 1
+          fi
+          if check_permission get nodes; then
+            echo "Runner unexpectedly has access to Nodes."
+            exit 1
+          fi
+          if check_permission list namespaces; then
+            echo "Runner unexpectedly has access to Namespaces."
+            exit 1
+          fi
+
+      - name: Clear runner evidence at the start of this run
+        run: |
+          kubectl exec pod/resilience-runner -- sh -ec \
+            'find /workspace/results -maxdepth 1 -type f -delete'
+
+      # The suite is intentionally run twice in the same pod. A baseline can
+      # be accepted only when its sole report failure is the expected missing
+      # hardened evidence; k6, chaos, or connectivity failures remain fatal.
       - name: "Baseline gate (RATE_LIMIT_ENABLED=false — expected to FAIL)"
         id: baseline_gate
         continue-on-error: true
         run: |
           set -euo pipefail
-          report_diagnostics() {
-            kubectl get pods -n default -l app=target-app -o wide || true
-            kubectl get deployment target-app -n default -o yaml || true
-            kubectl get service target-app-service -n default -o yaml || true
-            kubectl get endpoints target-app-service -n default -o yaml || true
-            kubectl get events -n default --sort-by=.lastTimestamp || true
-          }
-          READY=0
-          DEADLINE=$((SECONDS + 120))
-          while (( SECONDS < DEADLINE )); do
-            DEPLOYMENT=$(kubectl get deployment target-app -n default -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null || true)
-            ENDPOINTS=$(kubectl get endpoints target-app-service -n default -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null || true)
-            if [[ "$DEPLOYMENT" == "3/3" && -n "$ENDPOINTS" ]]; then
-              READY=1
-              break
-            fi
-            sleep 2
-          done
-          if [[ "$READY" != "1" ]]; then
-            echo "Target Deployment or Service endpoints did not become ready within 120s."
-            report_diagnostics
-            exit 1
-          fi
-          PORT_FORWARD_LOG=$(mktemp)
-          kubectl port-forward svc/target-app-service 8080:80 >"$PORT_FORWARD_LOG" 2>&1 &
-          PORT_FORWARD_PID=$!
-          port_forward_alive() {
-            local state
-            state=$(ps -o stat= -p "$PORT_FORWARD_PID" 2>/dev/null || true)
-            [[ -n "$state" && "$state" != Z* ]]
-          }
-          cleanup() {
-            if port_forward_alive; then
-              kill "$PORT_FORWARD_PID" || true
-            fi
-            wait "$PORT_FORWARD_PID" || true
-            rm -f "$PORT_FORWARD_LOG"
-          }
-          trap cleanup EXIT
-          READY=0
-          DEADLINE=$((SECONDS + 120))
-          while (( SECONDS < DEADLINE )); do
-            if ! port_forward_alive; then
-              echo "kubectl port-forward exited before target health was verified."
-              cat "$PORT_FORWARD_LOG"
-              report_diagnostics
-              exit 1
-            fi
-            if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null; then
-              READY=1
-              break
-            fi
-            sleep 2
-          done
-          if [[ "$READY" != "1" ]]; then
-            echo "Target /health did not return HTTP 200 within 120s."
-            cat "$PORT_FORWARD_LOG"
-            report_diagnostics
+          RATE_LIMIT=$(kubectl exec pod/resilience-runner -- kubectl get deployment target-app -n default -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="RATE_LIMIT_ENABLED")].value}')
+          if [[ "$RATE_LIMIT" != "false" ]]; then
+            echo "Baseline requires RATE_LIMIT_ENABLED=false; found '$RATE_LIMIT'."
             exit 1
           fi
           set +e
-          python orchestrator/orchestrator.py --base-url http://127.0.0.1:8080 --security-mode before
+          OUTPUT=$(kubectl exec pod/resilience-runner -- \
+            python orchestrator/orchestrator.py \
+              --base-url http://target-app-service.default.svc.cluster.local \
+              --security-mode before 2>&1)
           STATUS=$?
           set -e
-          if ! port_forward_alive; then
-            echo "kubectl port-forward exited during the baseline resilience run."
-            cat "$PORT_FORWARD_LOG"
-            report_diagnostics
-            if [[ "$STATUS" == "0" ]]; then
-              STATUS=1
-            fi
-          else
+          printf '%s\n' "$OUTPUT"
+          echo "orchestrator_exit_code=$STATUS" >> "$GITHUB_OUTPUT"
+          if [[ "$OUTPUT" == *"Readiness report written to results/readiness_report.md"* ]]; then
             echo "executed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "executed=false" >> "$GITHUB_OUTPUT"
           fi
           exit $STATUS
 
-      - name: Assert the gate blocked the unprotected deployment
+      - name: Assert only the expected baseline failure occurred
         run: |
-          if [ "${{ steps.baseline_gate.outputs.executed }}" != "true" ]; then
-            echo "The baseline test did not complete its readiness checks and run."
+          if [[ "${{ steps.baseline_gate.outputs.executed }}" != "true" ]]; then
+            echo "The baseline orchestrator did not generate its readiness report."
             exit 1
           fi
-          if [ "${{ steps.baseline_gate.outcome }}" != "failure" ]; then
-            echo "The gate passed while RATE_LIMIT_ENABLED=false — protection was never verified."
+          if [[ "${{ steps.baseline_gate.outputs.orchestrator_exit_code }}" != "1" ]]; then
+            echo "The baseline should exit 1 because the hardened result does not exist yet."
             exit 1
           fi
-          echo "Gate correctly failed before hardening."
+          kubectl exec pod/resilience-runner -- \
+            python -m orchestrator.ci_validation before
+          kubectl exec pod/resilience-runner -- \
+            cp /workspace/results/readiness_report.md \
+              /workspace/results/readiness_report_before.md
 
       - name: Enable rate limiting and redeploy (hardening)
         # RATE_LIMIT_ENABLED is the app's existing in-memory, per-pod limiter
@@ -169,90 +164,34 @@ jobs:
         run: |
           kubectl set env deployment/target-app RATE_LIMIT_ENABLED=true
           kubectl rollout status deployment/target-app --timeout=120s
+          RATE_LIMIT=$(kubectl exec pod/resilience-runner -- kubectl get deployment target-app -n default -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="RATE_LIMIT_ENABLED")].value}')
+          if [[ "$RATE_LIMIT" != "true" ]]; then
+            echo "Hardening requires RATE_LIMIT_ENABLED=true; found '$RATE_LIMIT'."
+            exit 1
+          fi
 
-      - name: Run the resilience gate (orchestrator exit code is the gate)
+      - name: Run and validate hardened resilience gate
         run: |
           set -euo pipefail
-          report_diagnostics() {
-            kubectl get pods -n default -l app=target-app -o wide || true
-            kubectl get deployment target-app -n default -o yaml || true
-            kubectl get service target-app-service -n default -o yaml || true
-            kubectl get endpoints target-app-service -n default -o yaml || true
-            kubectl get events -n default --sort-by=.lastTimestamp || true
-          }
-          READY=0
-          DEADLINE=$((SECONDS + 120))
-          while (( SECONDS < DEADLINE )); do
-            DEPLOYMENT=$(kubectl get deployment target-app -n default -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null || true)
-            ENDPOINTS=$(kubectl get endpoints target-app-service -n default -o jsonpath='{.subsets[*].addresses[*].ip}' 2>/dev/null || true)
-            if [[ "$DEPLOYMENT" == "3/3" && -n "$ENDPOINTS" ]]; then
-              READY=1
-              break
-            fi
-            sleep 2
-          done
-          if [[ "$READY" != "1" ]]; then
-            echo "Target Deployment or Service endpoints did not become ready within 120s."
-            report_diagnostics
-            exit 1
-          fi
-          PORT_FORWARD_LOG=$(mktemp)
-          kubectl port-forward svc/target-app-service 8080:80 >"$PORT_FORWARD_LOG" 2>&1 &
-          PORT_FORWARD_PID=$!
-          port_forward_alive() {
-            local state
-            state=$(ps -o stat= -p "$PORT_FORWARD_PID" 2>/dev/null || true)
-            [[ -n "$state" && "$state" != Z* ]]
-          }
-          cleanup() {
-            if port_forward_alive; then
-              kill "$PORT_FORWARD_PID" || true
-            fi
-            wait "$PORT_FORWARD_PID" || true
-            rm -f "$PORT_FORWARD_LOG"
-          }
-          trap cleanup EXIT
-          READY=0
-          DEADLINE=$((SECONDS + 120))
-          while (( SECONDS < DEADLINE )); do
-            if ! port_forward_alive; then
-              echo "kubectl port-forward exited before target health was verified."
-              cat "$PORT_FORWARD_LOG"
-              report_diagnostics
-              exit 1
-            fi
-            if curl -fsS --max-time 3 http://127.0.0.1:8080/health >/dev/null; then
-              READY=1
-              break
-            fi
-            sleep 2
-          done
-          if [[ "$READY" != "1" ]]; then
-            echo "Target /health did not return HTTP 200 within 120s."
-            cat "$PORT_FORWARD_LOG"
-            report_diagnostics
-            exit 1
-          fi
-          set +e
-          python orchestrator/orchestrator.py --base-url http://127.0.0.1:8080 --security-mode after
-          STATUS=$?
-          set -e
-          if ! port_forward_alive; then
-            echo "kubectl port-forward exited during the resilience run."
-            cat "$PORT_FORWARD_LOG"
-            report_diagnostics
-            if [[ "$STATUS" == "0" ]]; then
-              STATUS=1
-            fi
-          fi
-          echo "Orchestrator exit code: $STATUS"
-          cat results/readiness_report.md || true
-          exit $STATUS
+          kubectl exec pod/resilience-runner -- \
+            python orchestrator/orchestrator.py \
+              --base-url http://target-app-service.default.svc.cluster.local \
+              --security-mode after
+          kubectl exec pod/resilience-runner -- \
+            python -m orchestrator.ci_validation after
+
+      - name: Copy runner results
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          kubectl exec pod/resilience-runner -- \
+            tar -C /workspace/results -cf - . | tar -C results -xf -
 
       - name: Upload readiness report and results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: readiness-report
           path: results/
-          if-no-files-found: warn
+          if-no-files-found: error

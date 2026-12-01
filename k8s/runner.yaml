@@ -1,0 +1,95 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: resilience-runner
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: resilience-runner
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["target-app"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["services"]
+    resourceNames: ["target-app-service"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["endpoints"]
+    resourceNames: ["target-app-service"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list"]
+  - apiGroups: ["chaos-mesh.org"]
+    resources: ["podchaos"]
+    resourceNames: ["target-app-pod-kill"]
+    verbs: ["get", "patch", "delete"]
+  - apiGroups: ["chaos-mesh.org"]
+    resources: ["podchaos"]
+    verbs: ["list", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: resilience-runner
+  namespace: default
+subjects:
+  - kind: ServiceAccount
+    name: resilience-runner
+    namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: resilience-runner
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: resilience-runner-crd-reader
+rules:
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    resourceNames: ["podchaos.chaos-mesh.org"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: resilience-runner-crd-reader
+subjects:
+  - kind: ServiceAccount
+    name: resilience-runner
+    namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: resilience-runner-crd-reader
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: resilience-runner
+  namespace: default
+  labels:
+    app: resilience-runner
+spec:
+  serviceAccountName: resilience-runner
+  automountServiceAccountToken: true
+  restartPolicy: Never
+  containers:
+    - name: runner
+      image: resilience-runner:ci
+      imagePullPolicy: Never
+      command: ["sleep", "infinity"]
+      resources:
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
