@@ -77,10 +77,10 @@ class TestOrchestratorScoring(unittest.TestCase):
         summary = {
             "metrics": {
                 "http_req_failed": {
-                    "values": {"rate": 0.01}
+                    "value": 0.01
                 },
                 "http_req_duration": {
-                    "values": {"p(95)": 200.0}
+                    "p(95)": 200.0
                 },
             }
         }
@@ -90,8 +90,8 @@ class TestOrchestratorScoring(unittest.TestCase):
     def valid_k6_summary(self):
         return {
             "metrics": {
-                "http_req_failed": {"values": {"rate": 0.01}},
-                "http_req_duration": {"values": {"p(95)": 200.0}},
+                "http_req_failed": {"value": 0.01},
+                "http_req_duration": {"p(95)": 200.0},
             }
         }
 
@@ -106,7 +106,7 @@ class TestOrchestratorScoring(unittest.TestCase):
         summary = {
             "metrics": {
                 "http_req_duration": {
-                    "values": {"p(95)": 200.0}
+                    "p(95)": 200.0
                 }
             }
         }
@@ -117,7 +117,7 @@ class TestOrchestratorScoring(unittest.TestCase):
         summary = {
             "metrics": {
                 "http_req_failed": {
-                    "values": {"rate": 0.01}
+                    "value": 0.01
                 }
             }
         }
@@ -1574,7 +1574,7 @@ class TestOrchestratorScoring(unittest.TestCase):
         missing_metric_path = self.results_dir / "missing-metric.json"
         missing_metric_path.write_text(json.dumps({
             "metrics": {
-                "http_req_failed": {"values": {"rate": 0.01}},
+                "http_req_failed": {"value": 0.01},
             }
         }))
         self.assertIsNone(orchestrator.load_k6_summary(missing_metric_path))
@@ -1583,7 +1583,7 @@ class TestOrchestratorScoring(unittest.TestCase):
         summary = {
             "metrics": {
                 "http_req_failed": {"values": {"rate": "0.01"}},
-                "http_req_duration": {"values": {"p(95)": 200.0}},
+                "http_req_duration": {"p(95)": 200.0},
             }
         }
 

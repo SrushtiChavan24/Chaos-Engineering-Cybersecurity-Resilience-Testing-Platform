@@ -200,7 +200,7 @@ def collect_app_readiness_diagnostics():
 
 
 def wait_for_app_readiness(base_url: str, timeout=APP_READINESS_TIMEOUT_SECONDS):
-    """Wait for 3/3 Ready, a ready Service endpoint, and HTTP 200 from /health."""
+    """Wait for all desired replicas to be Ready, a ready Service endpoint, and HTTP 200 from /health."""
     deadline = time.monotonic() + timeout
     last_problem = "application readiness has not yet been verified"
     while True:
@@ -214,7 +214,7 @@ def wait_for_app_readiness(base_url: str, timeout=APP_READINESS_TIMEOUT_SECONDS)
             status = deployment.get("status") or {}
             replicas = spec.get("replicas")
             ready = status.get("readyReplicas", 0)
-            if replicas != 3 or ready != 3:
+            if replicas is None or replicas < 1 or ready != replicas:
                 last_problem = f"Deployment/{APP_NAME} Ready replicas: {ready}/{replicas}"
             else:
                 endpoints, error = kubectl_json(
@@ -923,13 +923,12 @@ def k6_summary_error(summary):
         return "metrics must be a JSON object"
 
     required_metrics = (
-        ("http_req_failed", "rate", 0, 1),
+        ("http_req_failed", "value", 0, 1),
         ("http_req_duration", "p(95)", 0, None),
     )
     for metric_name, value_name, minimum, maximum in required_metrics:
         metric = metrics.get(metric_name)
-        values = metric.get("values") if isinstance(metric, dict) else None
-        value = values.get(value_name) if isinstance(values, dict) else None
+        value = metric.get(value_name) if isinstance(metric, dict) else None
         try:
             is_finite_number = (
                 not isinstance(value, bool)
@@ -939,9 +938,9 @@ def k6_summary_error(summary):
         except OverflowError:
             is_finite_number = False
         if not is_finite_number:
-            return f"{metric_name}.values.{value_name} must be a finite number"
+            return f"{metric_name}.{value_name} must be a finite number"
         if value < minimum or (maximum is not None and value > maximum):
-            return f"{metric_name}.values.{value_name} is outside its valid range"
+            return f"{metric_name}.{value_name} is outside its valid range"
 
     return None
 
@@ -983,8 +982,8 @@ def score_and_report(k6_summary, chaos_result, security_before, security_after):
     k6_error = k6_summary_error(k6_summary)
     if k6_error is None:
         metrics = k6_summary.get("metrics", {})
-        fail_rate = metrics.get("http_req_failed", {}).get("values", {}).get("rate", None)
-        p95 = metrics.get("http_req_duration", {}).get("values", {}).get("p(95)", None)
+        fail_rate = metrics.get("http_req_failed", {}).get("value")
+        p95 = metrics.get("http_req_duration", {}).get("p(95)")
         ok = fail_rate <= THRESHOLDS["max_http_failure_rate"]
         verdicts.append(ok)
         lines.append(f"- HTTP failure rate: {fail_rate:.2%} "
@@ -1095,9 +1094,8 @@ def score_and_report(k6_summary, chaos_result, security_before, security_after):
                           f"{'HTTP 429 responses observed' if blocked else 'no HTTP 429 responses seen'} "
                           f"— {'PASS' if ok else 'FAIL'}")
     lines.append("")
-    lines.append("- Scope note: the rate limiter is in-memory and therefore PER POD. With 3 replicas the "
-                  "effective limit is up to 5 attempts per 60-second window for each pod, not a global "
-                  "limit for the whole application.")
+    lines.append("- Scope note: the rate limiter is in-memory and maintained separately by each pod. "
+                  "With multiple replicas, the limit is not globally shared across the application.")
     lines.append("")
 
     # --- Overall verdict ---
