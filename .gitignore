@@ -3,11 +3,9 @@
 # The pipeline (k6, security test, orchestrator) writes run results here.
 # They are evidence for a specific run, not source: never commit them.
 # ---------------------------------------------------------------------------
-results/*.json
-results/*.csv
-results/*.md
-results/*.html
-# ...but keep the directory itself so the repo layout stays intact.
+# Ignore all generated results, including nested experiment directories.
+# Keep only the placeholder so Git preserves the results directory.
+results/**
 !results/.gitkeep
 
 # ---------------------------------------------------------------------------
