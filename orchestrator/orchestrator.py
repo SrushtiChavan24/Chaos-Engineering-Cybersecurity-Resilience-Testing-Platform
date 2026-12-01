@@ -915,22 +915,30 @@ def load_or_create_baseline(base_url: str):
     return run_security_test(base_url, "before")
 
 
-def k6_summary_error(summary):
-    """Returns why a k6 summary lacks the required, usable metrics."""
+def extract_k6_metrics(summary):
+    """Return the validated HTTP failure rate and p95 from supported k6 schemas."""
     if not isinstance(summary, dict):
-        return "summary must be a JSON object"
+        raise ValueError("summary must be a JSON object")
 
     metrics = summary.get("metrics")
     if not isinstance(metrics, dict):
-        return "metrics must be a JSON object"
+        raise ValueError("metrics must be a JSON object")
 
     required_metrics = (
-        ("http_req_failed", "value", 0, 1),
-        ("http_req_duration", "p(95)", 0, None),
+        ("http_req_failed", "rate", "value", 0, 1),
+        ("http_req_duration", "p(95)", "p(95)", 0, None),
     )
-    for metric_name, value_name, minimum, maximum in required_metrics:
+    extracted = []
+    for metric_name, nested_name, flattened_name, minimum, maximum in required_metrics:
         metric = metrics.get(metric_name)
-        value = metric.get(value_name) if isinstance(metric, dict) else None
+        if isinstance(metric, dict) and "values" in metric:
+            values = metric.get("values")
+            value = values.get(nested_name) if isinstance(values, dict) else None
+            value_name = f"values.{nested_name}"
+        else:
+            value = metric.get(flattened_name) if isinstance(metric, dict) else None
+            value_name = flattened_name
+        label = f"{metric_name}.{value_name}"
         try:
             is_finite_number = (
                 not isinstance(value, bool)
@@ -940,10 +948,20 @@ def k6_summary_error(summary):
         except OverflowError:
             is_finite_number = False
         if not is_finite_number:
-            return f"{metric_name}.{value_name} must be a finite number"
+            raise ValueError(f"{label} must be a finite number")
         if value < minimum or (maximum is not None and value > maximum):
-            return f"{metric_name}.{value_name} is outside its valid range"
+            raise ValueError(f"{label} is outside its valid range")
+        extracted.append(value)
 
+    return tuple(extracted)
+
+
+def k6_summary_error(summary):
+    """Returns why a k6 summary lacks the required, usable metrics."""
+    try:
+        extract_k6_metrics(summary)
+    except ValueError as exc:
+        return str(exc)
     return None
 
 
@@ -981,11 +999,13 @@ def score_and_report(k6_summary, chaos_result, security_before, security_after):
 
     # --- Load / stress scoring ---
     lines.append("## Stress / Load Test\n")
-    k6_error = k6_summary_error(k6_summary)
-    if k6_error is None:
-        metrics = k6_summary.get("metrics", {})
-        fail_rate = metrics.get("http_req_failed", {}).get("value")
-        p95 = metrics.get("http_req_duration", {}).get("p(95)")
+    try:
+        fail_rate, p95 = extract_k6_metrics(k6_summary)
+    except ValueError as exc:
+        k6_error = str(exc)
+        verdicts.append(False)
+        lines.append(f"- No usable k6 load-test evidence ({k6_error}) — FAIL")
+    else:
         ok = fail_rate <= THRESHOLDS["max_http_failure_rate"]
         verdicts.append(ok)
         lines.append(f"- HTTP failure rate: {fail_rate:.2%} "
@@ -997,9 +1017,6 @@ def score_and_report(k6_summary, chaos_result, security_before, security_after):
         lines.append(f"- p95 latency: {p95:.1f}ms "
                       f"(threshold: {THRESHOLDS['max_p95_latency_ms']}ms) "
                       f"— {'PASS' if ok else 'FAIL'}")
-    else:
-        verdicts.append(False)
-        lines.append(f"- No usable k6 load-test evidence ({k6_error}) — FAIL")
     lines.append("")
 
     # --- Chaos / integrity scoring ---

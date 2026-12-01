@@ -26,6 +26,12 @@ def _read_json(path):
         return None, f"could not read {path.name}: {exc}"
 
 
+def is_nonempty_file(path):
+    """Return whether path names a nonempty regular file."""
+    path = Path(path)
+    return path.is_file() and path.stat().st_size > 0
+
+
 def _has_pass_line(report, prefix):
     return any(
         line.startswith(f"- {prefix}") and line.endswith(("— PASS", ": PASS"))
@@ -66,16 +72,16 @@ def _validate_load_and_chaos(report, minimum_summaries):
         if error:
             errors.append(error)
         else:
-            error = orchestrator.k6_summary_error(summary)
-            if error is not None:
-                errors.append(f"k6 summary is invalid: {error}")
+            try:
+                fail_rate, p95 = orchestrator.extract_k6_metrics(summary)
+            except ValueError as exc:
+                errors.append(f"k6 summary is invalid: {exc}")
             else:
-                metrics = summary["metrics"]
-                if metrics["http_req_failed"]["value"] > orchestrator.THRESHOLDS[
+                if fail_rate > orchestrator.THRESHOLDS[
                     "max_http_failure_rate"
                 ]:
                     errors.append("k6 HTTP failure rate exceeded its threshold")
-                if metrics["http_req_duration"]["p(95)"] > orchestrator.THRESHOLDS[
+                if p95 > orchestrator.THRESHOLDS[
                     "max_p95_latency_ms"
                 ]:
                     errors.append("k6 p95 latency exceeded its threshold")
@@ -152,6 +158,13 @@ def validate_phase(phase):
                 errors.append(
                     "baseline shows rate-limit responses; unprotected mode was not active"
                 )
+            if baseline.get("processed_by_server") != EXPECTED_ATTEMPTS:
+                errors.append(
+                    "baseline did not process all "
+                    f"{EXPECTED_ATTEMPTS} brute-force attempts"
+                )
+            if baseline.get("network_errors") != 0:
+                errors.append("baseline security test recorded network errors")
         if not _has_pass_line(report, "Baseline measures an unprotected endpoint"):
             errors.append("readiness report does not confirm the unprotected baseline")
         if BASELINE_GAP_EVIDENCE not in report:

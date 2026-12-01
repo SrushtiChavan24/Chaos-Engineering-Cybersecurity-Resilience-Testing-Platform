@@ -135,7 +135,9 @@ jobs:
           set -e
           printf '%s\n' "$OUTPUT"
           echo "orchestrator_exit_code=$STATUS" >> "$GITHUB_OUTPUT"
-          if [[ "$OUTPUT" == *"Readiness report written to results/readiness_report.md"* ]]; then
+          if kubectl exec pod/resilience-runner -- python -c \
+            'from orchestrator.ci_validation import is_nonempty_file; raise SystemExit(0 if is_nonempty_file("/workspace/results/readiness_report.md") else 1)'
+          then
             echo "executed=true" >> "$GITHUB_OUTPUT"
           else
             echo "executed=false" >> "$GITHUB_OUTPUT"
